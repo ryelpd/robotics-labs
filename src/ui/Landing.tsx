@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { CATALOG } from '../lab/catalog';
+import { CHALLENGES } from '../lab/challenges';
 import { MISSIONS, missionById } from '../lab/missions';
 import { autoWireInstant } from '../lab/steps';
 import { useLab } from '../lab/store';
 import { IcChip, IcPlay, PartIcon } from './icons';
 import { ScenarioDiagram } from './ScenarioDiagram';
 
-type Filter = 'semua' | 'Pemula' | 'Menengah' | 'Lanjut' | 'esp32' | 'Bebas';
+type Filter = 'semua' | 'Pemula' | 'Menengah' | 'Lanjut' | 'esp32' | 'Bebas' | 'tantangan';
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'semua', label: 'Semua' },
@@ -15,6 +16,7 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: 'Lanjut', label: 'Lanjut' },
   { id: 'esp32', label: 'ESP32 / IoT' },
   { id: 'Bebas', label: 'Bebas' },
+  { id: 'tantangan', label: '★ Tantangan' },
 ];
 
 const LEVEL_CLASS: Record<string, string> = {
@@ -29,6 +31,22 @@ export function Landing() {
   const [selectedId, setSelectedId] = useState<string>(initialId);
   const [filter, setFilter] = useState<Filter>('semua');
   const [query, setQuery] = useState('');
+  const [chId, setChId] = useState<string>(CHALLENGES[0].id);
+  const bestScores = useLab((s) => s.bestScores);
+  const isCh = filter === 'tantangan';
+  const ch = CHALLENGES.find((c) => c.id === chId) ?? CHALLENGES[0];
+  const chMission = missionById(ch.mission);
+  const chFiltered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return CHALLENGES;
+    return CHALLENGES.filter((c) =>
+      [c.id, c.no, c.title, c.tagline, c.brief].some((x) => x.toLowerCase().includes(q)),
+    );
+  }, [query]);
+  const launchChallenge = (id: string, autoWire = false) => {
+    useLab.getState().loadChallenge(id);
+    if (autoWire) autoWireInstant();
+  };
 
   const selected = missionById(selectedId);
   const selectedIsEsp = selected.parts.some((p) => p.type === 'esp32');
@@ -75,6 +93,8 @@ export function Landing() {
         <div className="landing-stats">
           <span>{MISSIONS.length} Skenario</span>
           <span>·</span>
+          <span>{CHALLENGES.length} Tantangan</span>
+          <span>·</span>
           <span>Uno &amp; ESP32</span>
           <span>·</span>
           <span>{totalParts} Modul</span>
@@ -95,6 +115,43 @@ export function Landing() {
             </p>
           </div>
 
+          {isCh ? (
+            <div className="spotlight">
+              <div className="spot-top">
+                <span className="spot-no">{ch.no}</span>
+                <span className={`lv ${LEVEL_CLASS[ch.level]}`}>{ch.level}</span>
+                <span className="lv lv-ch">Tantangan</span>
+                <span className="spot-meta">
+                  {ch.minutes} mnt · {ch.criteria.reduce((a, k) => a + k.points, 0)} poin
+                  {bestScores[ch.id] !== undefined ? ` · terbaik ${bestScores[ch.id]}%` : ''}
+                </span>
+              </div>
+              <h2>{ch.title}</h2>
+              <p className="spot-tag">{ch.tagline}</p>
+              <p className="spot-intro">{ch.brief}</p>
+              <div className="spotlight-viz">
+                <ScenarioDiagram mission={chMission} />
+              </div>
+              <ul className="spot-criteria">
+                {ch.criteria.map((k) => (
+                  <li key={k.id}>
+                    <span>{k.label}</span>
+                    <em>{k.points}</em>
+                  </li>
+                ))}
+              </ul>
+              <div className="spot-actions">
+                <button className="btn btn-run" onClick={() => launchChallenge(ch.id, false)}>
+                  <span>Mulai Tantangan →</span>
+                </button>
+                {chMission.wires.length > 0 && (
+                  <button className="btn" onClick={() => launchChallenge(ch.id, true)}>
+                    <span>Mulai + Rangkai Otomatis</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
           <div className="spotlight">
             <div className="spot-top">
               <span className="spot-no">#{selected.no}</span>
@@ -140,6 +197,7 @@ export function Landing() {
               )}
             </div>
           </div>
+          )}
         </section>
 
         <section className="landing-right">
@@ -166,7 +224,53 @@ export function Landing() {
           </div>
 
           <div className="landing-cards scroll">
-            {filtered.map((m) => {
+            {isCh && chFiltered.map((c) => {
+              const best = bestScores[c.id];
+              const isEsp = missionById(c.mission).parts.some((p) => p.type === 'esp32');
+              return (
+                <div
+                  key={c.id}
+                  role="button"
+                  tabIndex={0}
+                  className={`l-card ch ${c.id === ch.id ? 'on' : ''}`}
+                  onClick={() => setChId(c.id)}
+                  onDoubleClick={() => launchChallenge(c.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setChId(c.id);
+                    }
+                  }}
+                >
+                  <div className="l-card-top">
+                    <span className={`lv ${LEVEL_CLASS[c.level]}`}>{c.level}</span>
+                    <span className={`mcu-tag ${isEsp ? 'esp' : 'uno'}`}>{isEsp ? 'ESP32' : 'Uno'}</span>
+                    <span className="l-card-no">{c.no}</span>
+                  </div>
+                  <b>{c.title}</b>
+                  <p>{c.tagline}</p>
+                  <div className="l-card-foot">
+                    <span>
+                      {c.minutes} mnt · {c.criteria.reduce((a, k) => a + k.points, 0)} poin
+                      {best !== undefined && <em className={`best ${best === 100 ? 'full' : ''}`}> {best}%</em>}
+                    </span>
+                    <button
+                      type="button"
+                      className="l-play"
+                      title={`Mulai ${c.title}`}
+                      aria-label={`Mulai ${c.title}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        launchChallenge(c.id);
+                      }}
+                    >
+                      <IcPlay size={12} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+            {!isCh && filtered.map((m) => {
               const isEsp = m.parts.some((p) => p.type === 'esp32');
               const isSel = m.id === selected.id;
               return (
@@ -212,7 +316,7 @@ export function Landing() {
                 </div>
               );
             })}
-            {filtered.length === 0 && (
+            {(isCh ? chFiltered.length === 0 : filtered.length === 0) && (
               <div className="landing-empty">
                 Tidak ada skenario yang cocok dengan kata kunci <b>“{query}”</b>.
               </div>

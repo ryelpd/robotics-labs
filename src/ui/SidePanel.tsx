@@ -5,6 +5,7 @@ import { autoWire, stepPins } from '../lab/steps';
 import { getActiveMission, useLab, type Tab } from '../lab/store';
 import { sim } from '../sim/sim';
 import { IcCheck, IcEye, IcPlay, IcRotate, IcSend, IcTrash, IcWand } from './icons';
+import { ChallengePanel } from './ChallengePanel';
 
 // CodeMirror dimuat terpisah (hanya dibutuhkan di meja kerja).
 const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
@@ -28,6 +29,7 @@ function StepsTab() {
   const parts = useLab((s) => s.parts);
   const done = useLab((s) => s.stepsDone);
   const running = useLab((s) => s.running);
+  const inChallenge = useLab((s) => !!s.challengeId);
   useEffect(() => () => {
     if (flashTimer) {
       clearTimeout(flashTimer);
@@ -42,13 +44,19 @@ function StepsTab() {
 
   return (
     <div className="steps scroll">
-      <div className="meta">
-        <span className={`lv ${LEVEL_CLASS[m.level]}`}>{m.level}</span>
-        {m.minutes > 0 && <span>{m.minutes} menit</span>}
-        <span>Misi {m.no}</span>
-      </div>
-      <h2>{m.tagline}</h2>
-      <p className="intro">{m.intro}</p>
+      {inChallenge ? (
+        <ChallengePanel />
+      ) : (
+        <>
+          <div className="meta">
+            <span className={`lv ${LEVEL_CLASS[m.level]}`}>{m.level}</span>
+            {m.minutes > 0 && <span>{m.minutes} menit</span>}
+            <span>Misi {m.no}</span>
+          </div>
+          <h2>{m.tagline}</h2>
+          <p className="intro">{m.intro}</p>
+        </>
+      )}
 
       {total > 0 && (
         <>
@@ -92,7 +100,13 @@ function StepsTab() {
             <div className="ready">
               <div>
                 <b>Rangkaian lengkap.</b>
-                <span>{running ? m.runHint : 'Unggah sketsa dan nyalakan daya.'}</span>
+                <span>
+                  {inChallenge
+                    ? 'Tulis kodemu di tab Kode, coba dengan Jalankan, lalu tekan Periksa jawaban.'
+                    : running
+                      ? m.runHint
+                      : 'Unggah sketsa dan nyalakan daya.'}
+                </span>
               </div>
               {!running && (
                 <button className="btn btn-run" onClick={() => sim.start()}>
@@ -105,7 +119,7 @@ function StepsTab() {
         </>
       )}
 
-      {m.tryIt.length > 0 && (
+      {!inChallenge && m.tryIt.length > 0 && (
         <>
           <div className="sec-head"><span>{total > 0 ? 'Coba ini' : 'Cara pakai'}</span></div>
           <ul className="bullets try">
@@ -113,7 +127,7 @@ function StepsTab() {
           </ul>
         </>
       )}
-      {m.learn.length > 0 && (
+      {!inChallenge && m.learn.length > 0 && (
         <>
           <div className="sec-head"><span>Yang kamu pelajari</span></div>
           <ul className="bullets learn">

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fmtClock } from '../lab/labels';
 import { autoWire } from '../lab/steps';
-import { getActiveMission, useLab } from '../lab/store';
+import { challengeById, getActiveMission, useLab } from '../lab/store';
 import { live, sim } from '../sim/sim';
 import {
   IcChip, IcCube, IcCut, IcFrame, IcList, IcMoon, IcMute, IcPlay, IcRotate, IcSound, IcStop, IcSun, IcTop, IcWand,
@@ -41,7 +41,12 @@ export function TopBar() {
   const canAuto = useLab((s) => s.stepsDone.some((d) => !d));
   const hasWires = useLab((s) => s.wires.length > 0);
   const st = useLab.getState;
+  const challengeId = useLab((s) => s.challengeId);
   const m = getActiveMission({ missionId, customMission });
+  const ch = challengeById(challengeId);
+  const chip = ch
+    ? { no: ch.no, kicker: `TANTANGAN · ${ch.level.toUpperCase()}`, title: ch.title }
+    : { no: m.no, kicker: m.level === 'Bebas' ? 'MODE BEBAS' : `MISI · ${m.level.toUpperCase()}`, title: m.title };
 
   const brandInner = (
     <>
@@ -63,11 +68,11 @@ export function TopBar() {
         </button>
       )}
 
-      <button className="mission-chip" disabled={hideMissions} onClick={() => st().setMissionsOpen(true)} title={hideMissions ? `Misi ${m.no} · ${m.title}` : `Misi ${m.no} · ${m.title} — klik untuk pilih misi`}>
-        <span className="mission-no">{m.no}</span>
+      <button className="mission-chip" disabled={hideMissions} onClick={() => st().setMissionsOpen(true)} title={hideMissions ? `${chip.no} · ${chip.title}` : `${chip.no} · ${chip.title} — klik untuk pilih misi`}>
+        <span className={`mission-no ${ch ? 'is-ch' : ''}`}>{chip.no}</span>
         <span className="mission-txt">
-          <i>{m.level === 'Bebas' ? 'MODE BEBAS' : `MISI · ${m.level.toUpperCase()}`}</i>
-          <b>{m.title}</b>
+          <i>{chip.kicker}</i>
+          <b>{chip.title}</b>
         </span>
         {!hideMissions && <IcList size={15} />}
       </button>

@@ -2930,3 +2930,195 @@ input[type='range']::-moz-range-thumb {
   justify-self: center;
   margin-top: 8px;
 }
+
+/* ───────── mode tantangan ───────── */
+.lv-ch {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+.mission-no.is-ch {
+  background: var(--violet);
+  font-size: 11px;
+}
+.best {
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1.5px solid var(--ink);
+  background: #fef3c7;
+  color: #92400e;
+  font: 700 10px/1.2 var(--mono);
+  font-style: normal;
+}
+.best.full {
+  background: #dcfce7;
+  color: #166534;
+}
+.challenge .meta {
+  flex-wrap: wrap;
+}
+.criteria {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.criteria li {
+  display: flex;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1.5px solid var(--line-2);
+  background: #fff;
+}
+.criteria li.ok {
+  border-color: #16a34a;
+  background: #f0fdf4;
+}
+.criteria li.no {
+  border-color: var(--err);
+  background: #fef2f2;
+}
+.crit-mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink);
+  background: var(--paper-2);
+  font: 700 11px/1 var(--mono);
+  color: var(--ink-soft);
+}
+.criteria li.ok .crit-mark {
+  background: var(--go);
+  color: #fff;
+}
+.criteria li.no .crit-mark {
+  background: var(--err);
+  color: #fff;
+}
+.crit-body {
+  min-width: 0;
+  flex: 1;
+}
+.crit-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.crit-line em {
+  flex: none;
+  font: 600 10.5px/1.6 var(--mono);
+  font-style: normal;
+  color: var(--mute);
+}
+.crit-body p {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.crit-body p.crit-hint {
+  color: #991b1b;
+}
+.grade-box {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 2px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink);
+  background: #fff;
+}
+.grade-box.full {
+  background: #dcfce7;
+}
+.grade-box.mid {
+  background: #fef9c3;
+}
+.grade-box.low {
+  background: #fee2e2;
+}
+.grade-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+.grade-top b {
+  font: 700 16px/1.2 var(--pixel);
+  color: var(--ink);
+}
+.grade-top span {
+  font: 700 18px/1 var(--pixel);
+  color: var(--ink);
+}
+.grade-box .bar {
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  border: 1.5px solid var(--ink);
+  background: #fff;
+  overflow: hidden;
+}
+.grade-box .bar i {
+  display: block;
+  height: 100%;
+  background: var(--go);
+}
+.grade-box p {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+.grade-box p.err {
+  color: #991b1b;
+  font-weight: 600;
+}
+.challenge-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.challenge-note {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--mute);
+}
+.spot-criteria {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.spot-criteria li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--paper-2);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.spot-criteria em {
+  font: 700 10.5px/1.6 var(--mono);
+  font-style: normal;
+  color: var(--violet);
+}
+.l-card.ch .l-card-no {
+  color: var(--violet);
+}
+.l-card-foot .best {
+  margin-left: 4px;
+}

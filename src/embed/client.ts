@@ -35,6 +35,7 @@ export function mountRoboticsLab(
     url.searchParams.set('parentOrigin', window.location.origin);
   }
   if (options.mission) url.searchParams.set('mission', options.mission);
+  if (options.challenge) url.searchParams.set('challenge', options.challenge);
   if (options.ui) url.searchParams.set('ui', options.ui);
   if (options.readonly) url.searchParams.set('readonly', '1');
   if (options.hideMissions === false) url.searchParams.set('hideMissions', '0');
@@ -76,6 +77,7 @@ export function mountRoboticsLab(
   const call = <K extends keyof EmbedCommandMap>(
     cmd: K,
     payload: EmbedCommandMap[K]['req'],
+    timeoutMs = callTimeout,
   ): Promise<EmbedCommandMap[K]['res']> => {
     if (destroyed) return Promise.reject(new Error('RoboticsLab embed telah dihancurkan.'));
     const win = iframe.contentWindow;
@@ -84,11 +86,11 @@ export function mountRoboticsLab(
     const msg: EmbedRequestMsg<K> = { channel: EMBED_CHANNEL, kind: 'req', id, cmd, payload };
     return new Promise((resolve, reject) => {
       const timer =
-        callTimeout > 0
+        timeoutMs > 0
           ? setTimeout(() => {
               pending.delete(id);
-              reject(new Error(`Perintah embed "${String(cmd)}" melewati batas waktu ${callTimeout} ms.`));
-            }, callTimeout)
+              reject(new Error(`Perintah embed "${String(cmd)}" melewati batas waktu ${timeoutMs} ms.`));
+            }, timeoutMs)
           : null;
       pending.set(id, { resolve, reject, timer });
       try {
@@ -131,6 +133,9 @@ export function mountRoboticsLab(
     setView: (view) => call('setView', { view }),
     reframe: (keys = null) => call('reframe', { keys }),
     getSnapshot: () => call('getSnapshot', undefined),
+    loadChallenge: (challengeId) => call('loadChallenge', { challengeId }),
+    // penilaian menjalankan beberapa detik simulasi: beri batas waktu lebih longgar
+    grade: () => call('grade', undefined, callTimeout > 0 ? Math.max(callTimeout, 30_000) : 0),
     on(event, cb) {
       let set = listeners.get(event);
       if (!set) {

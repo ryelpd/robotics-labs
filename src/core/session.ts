@@ -396,6 +396,25 @@ export class SimulationSession {
     this.rt.board.reset(this.rt.board.kind);
   }
 
+  /**
+   * Akses baca cepat ke keadaan langsung tanpa menyalin (untuk penilai/sampling per milidetik).
+   * Jangan diubah — gunakan setPartProp()/setLight().
+   */
+  peek(): {
+    parts: Readonly<Record<string, Readonly<Record<string, any>>>>;
+    board: Runtime['board'];
+    serial: string;
+    clockUs: number;
+    running: boolean;
+  } {
+    return { parts: this.outParts, board: this.rt.board, serial: this.serialBuf, clockUs: this.target, running: this.running };
+  }
+
+  /** misi yang sedang dimuat (null untuk rangkaian bebas) */
+  get missionDef(): Mission | null {
+    return this.mission;
+  }
+
   snapshot(): SimSnapshot {
     const b = this.rt.board;
     const parts: Record<string, Record<string, any>> = {};

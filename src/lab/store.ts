@@ -5,6 +5,29 @@ import { CATALOG, findPin, isMcu, pinKey, type PartType, type PinDef } from './c
 import { clampToBench, footprint, overlap, type Rect } from './geometry';
 import { MISSIONS, missionById, type Mission } from './missions';
 import { normalizeMission } from './validate';
+import { CHALLENGES, type Challenge } from './challenges';
+import type { GradeResult } from '../core/grade';
+
+const SCORE_KEY = 'devio:skor-tantangan';
+function loadScores(): Record<string, number> {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(SCORE_KEY) : null;
+    const v = raw ? JSON.parse(raw) : {};
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+function saveScores(v: Record<string, number>) {
+  try {
+    localStorage.setItem(SCORE_KEY, JSON.stringify(v));
+  } catch {
+    /* mode privat / embed tanpa storage */
+  }
+}
+
+export const challengeById = (id: string | null | undefined): Challenge | undefined =>
+  id ? CHALLENGES.find((c) => c.id === id) : undefined;
 
 export interface PartInst {
   id: string;
@@ -135,8 +158,18 @@ interface LabState {
   /** bila diisi, kamera membingkai pin-pin ini saja */
   frameKeys: string[] | null;
   missionsOpen: boolean;
+  /** tantangan yang sedang dikerjakan (null = misi biasa) */
+  challengeId: string | null;
+  /** penilaian terakhir */
+  grading: boolean;
+  gradeResult: GradeResult | null;
+  /** nilai terbaik (%) per tantangan, disimpan di browser */
+  bestScores: Record<string, number>;
 
   enterLab(missionId?: string): void;
+  loadChallenge(id: string): void;
+  setGrading(on: boolean): void;
+  setGradeResult(r: GradeResult | null): void;
   goLanding(): void;
   loadMission(id: string): void;
   loadCustomMission(mission: Mission): void;
@@ -181,8 +214,8 @@ export const getActiveMission = (s: { missionId: string; customMission: Mission 
   s.customMission ?? missionById(s.missionId);
 
 /** kunci penyimpanan kode per misi; misi kustom dipisah agar tidak menimpa misi bawaan ber-id sama */
-const codeKey = (s: { missionId: string; customMission: Mission | null }) =>
-  s.customMission ? `custom:${s.missionId}` : s.missionId;
+const codeKey = (s: { missionId: string; customMission: Mission | null; challengeId?: string | null }) =>
+  s.challengeId ? `challenge:${s.challengeId}` : s.customMission ? `custom:${s.missionId}` : s.missionId;
 
 function buildMissionData(m: Mission) {
   const parts: Record<string, PartInst> = {};
@@ -228,6 +261,10 @@ export const useLab = create<LabState>((set, get) => ({
   frameNonce: 0,
   frameKeys: null,
   missionsOpen: false,
+  challengeId: null,
+  grading: false,
+  gradeResult: null,
+  bestScores: loadScores(),
   usb: true,
   railMin: false,
   panelMin: false,
@@ -253,7 +290,7 @@ export const useLab = create<LabState>((set, get) => ({
 
   enterLab(missionId) {
     const s = get();
-    if (missionId && (missionId !== s.missionId || s.customMission !== null)) {
+    if (missionId && (missionId !== s.missionId || s.customMission !== null || s.challengeId !== null)) {
       s.loadMission(missionId);
     }
     set({ screen: 'lab' });
@@ -295,6 +332,9 @@ export const useLab = create<LabState>((set, get) => ({
       frameNonce: s.frameNonce + 1,
       frameKeys: null,
       missionsOpen: false,
+      challengeId: null,
+      grading: false,
+      gradeResult: null,
     });
   },
 
@@ -328,7 +368,44 @@ export const useLab = create<LabState>((set, get) => ({
       frameNonce: s.frameNonce + 1,
       frameKeys: null,
       missionsOpen: false,
+      challengeId: null,
+      grading: false,
+      gradeResult: null,
     });
+  },
+
+  loadChallenge(id) {
+    const c = challengeById(id);
+    if (!c) throw new Error(`Tantangan tidak dikenal: "${id}"`);
+    const s = get();
+    // simpan kode yang sedang ditulis sebelum pindah
+    const codes = { ...s.codes, [codeKey(s)]: s.code };
+    set({ codes });
+    get().loadMission(c.mission);
+    set({
+      challengeId: c.id,
+      code: codes[`challenge:${c.id}`] ?? c.starterCode,
+      codes: get().codes,
+      gradeResult: null,
+      grading: false,
+      screen: 'lab',
+    });
+  },
+
+  setGrading(grading) {
+    set({ grading });
+  },
+
+  setGradeResult(r) {
+    if (!r) {
+      set({ gradeResult: null });
+      return;
+    }
+    const s = get();
+    const best = Math.max(s.bestScores[r.challengeId] ?? 0, r.percent);
+    const bestScores = { ...s.bestScores, [r.challengeId]: best };
+    if (best !== s.bestScores[r.challengeId]) saveScores(bestScores);
+    set({ gradeResult: r, grading: false, bestScores });
   },
 
   setEmbed(cfg) {
@@ -468,7 +545,8 @@ export const useLab = create<LabState>((set, get) => ({
   resetCode() {
     const s = get();
     if (s.embed.active && s.embed.readonly) return;
-    set({ code: getActiveMission(s).code, error: null, stale: s.running });
+    const fresh = challengeById(s.challengeId)?.starterCode ?? getActiveMission(s).code;
+    set({ code: fresh, error: null, stale: s.running });
   },
   setError(error) {
     set({ error });

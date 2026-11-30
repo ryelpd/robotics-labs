@@ -23,6 +23,10 @@
 - **46 Skenario Terpandu + Mode Eksperimen Bebas**
   - Mulai dari *Halo, LED*, *Lampu Lalu Lintas*, *Piano Mini*, hingga *Robot Penghindar Rintangan*, *Robot Pengikut Garis (Line Follower)*, *Kunci Brankas Pintar*, *Stasiun Cuaca IoT (ESP32)*, *Smart Greenhouse IoT*, dan *Penyiram Pot Bunga Otomatis*.
   - Skenario dunia nyata (31–46): *Monitor Tandon Air*, *Inkubator Telur*, *Lampu Koridor Hemat Energi*, *Alarm Rumah dengan PIN*, *Penyeberangan untuk Tunanetra*, *Kipas Termostat*, *Timer Dapur*, *Lengan Pan-Tilt*, *Peringatan Dini Banjir (ESP32)*, *Bel Pintu Pintar (ESP32)*, *Saklar Lampu Jarak Jauh (ESP32)*, *Detektor Kebocoran Gas LPG*, *Atap Jemuran Otomatis*, *Absensi RFID*, *Dispenser Pakan*, dan *Tirai Jendela Otomatis*.
+- **Mode Tantangan dengan Penilaian Otomatis**
+  - 9 tantangan pemrograman bernilai (T1–T9): kedipan tepat 2 Hz, SOS Morse, jadwal lampu lalu lintas, peredup terbalik, sensor parkir 3 zona, termometer dengan peringatan, penghitung tombol (deteksi tepi), servo penyapu, dan kirim data cuaca ESP32 (JSON + `millis()`).
+  - Tombol **Periksa jawaban** menjalankan kode siswa di simulasi terpisah (Web Worker) dengan skenario uji, lalu memberi nilai per kriteria beserta angka terukur dan petunjuk perbaikan. Nilai terbaik tersimpan di browser.
+  - Bisa dipakai LMS: embed `?challenge=<id>`, perintah `grade()`, dan event `grade`; atau dinilai tanpa browser lewat `gradeChallenge()` di core.
 - **Fisika Umpan Balik**
   - Aktuator memengaruhi sensor: pompa mengisi tandon (jarak HC-SR04 mengecil), lampu pemanas & kipas mengubah suhu DHT, kipas exhaust membuang gas MQ-2, servo pintu pakan menambah berat di timbangan, pompa membasahi tanah.
 - **Engine Simulasi C++ & Rangkaian Mandiri**
@@ -67,6 +71,7 @@ Aplikasi akan berjalan di `http://127.0.0.1:5173/` (atau port berikutnya jika su
 | `npm run test:core` | Menjalankan suite test headless core multi-sesi (`scripts/core-test.ts`) |
 | `npm run test:components` | Test komponen tambahan, fisika umpan balik, & misi 42–46 (`scripts/components-test.ts`) |
 | `npm run test:missions` | Test misi 31–41 (`scripts/missions-extra-test.ts`) |
+| `npm run test:challenges` | Test penilai: solusi acuan 100%, kode awal & varian salah gagal (`scripts/challenges-test.ts`) |
 | `npm test` | Typecheck + seluruh suite test di atas |
 
 ---
@@ -121,6 +126,26 @@ Opsi tambahan `mountRoboticsLab`:
 Jika iframe dimuat ulang, perintah yang sedang berjalan ditolak dan `customMission` diterapkan kembali otomatis.
 Contoh halaman host interaktif tersedia di [`embed-demo.html`](embed-demo.html).
 
+### Tantangan & penilaian otomatis (LMS)
+Buka tantangan dan ambil nilainya dari aplikasi host:
+
+```ts
+const lab = await mountRoboticsLab(el, { challenge: 'kedip-2hz', autoWire: true });
+lab.on('grade', (g) => simpanNilai(g.challengeId, g.percent)); // tiap siswa menekan "Periksa jawaban"
+const hasil = await lab.grade();   // atau minta penilaian dari host
+// hasil.results: [{ id, label, points, pass, detail }], hasil.percent: 0–100
+```
+
+Penilaian tanpa browser (mis. auto-grader server) dengan core headless:
+
+```ts
+import { gradeChallenge, CHALLENGES, MISSIONS } from 'lab-robotika/core';
+
+const m = MISSIONS.find((x) => x.id === 'halo-led')!;
+const hasil = gradeChallenge('kedip-2hz', { parts: m.parts, wires: kabelSiswa, code: kodeSiswa });
+console.log(hasil.percent, hasil.results);
+```
+
 ### 3. Iframe Langsung (tanpa SDK)
 Cukup pasang `<iframe>` dengan `?embed=1` dan `mission=<id>`. Dalam mode embed, pengguna **terkunci di simulasi tersebut**: tidak ada beranda/landing, logo tidak bisa diklik, dan pemilih misi disembunyikan.
 
@@ -136,6 +161,7 @@ Cukup pasang `<iframe>` dengan `?embed=1` dan `mission=<id>`. Dalam mode embed, 
 |---|---|---|
 | `embed` | `1` | Wajib — mengaktifkan mode embed |
 | `mission` | id misi, mis. `halo-led` | Simulasi yang dimuat |
+| `challenge` | id tantangan, mis. `kedip-2hz` | Buka tantangan bernilai (menggantikan `mission`) |
 | `ui` | `full` / `compact` / `stage` | Tata letak (default `full`) |
 | `hideMissions` | `0` | Izinkan pengguna membuka pemilih misi (default terkunci) |
 | `readonly` | `1` | Editor kode hanya-baca |
@@ -156,6 +182,7 @@ Di SDK, opsi yang sama tersedia sebagai `hideMissions: false` untuk membuka kunc
 
 ```text
 ├── scripts/
+│   ├── challenges-test.ts    # Penilai tantangan T1–T9
 │   ├── components-test.ts    # Komponen tambahan, fisika umpan balik, misi 42–46
 │   ├── core-test.ts          # Unit test headless core (multi-instance, custom circuit)
 │   ├── missions-extra-test.ts# Misi 31–41
