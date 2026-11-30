@@ -39,7 +39,7 @@ const OPS2 = [
 const OPS1 = '+-*/%=<>!~&|^?:;,.()[]{}';
 
 const ESC: Record<string, string> = {
-  n: '\n', t: '\t', r: '\r', '0': '\0', '\\': '\\', "'": "'", '"': '"',
+  n: '\n', t: '\t', r: '\r', '\\': '\\', "'": "'", '"': '"',
   a: '\x07', b: '\b', f: '\f', v: '\v', e: '\x1b',
 };
 
@@ -50,6 +50,13 @@ const isIdPart = (c: string) => isIdStart(c) || isDigit(c);
 
 function readEscape(src: string, i: number): [string, number] {
   const c = src[i];
+  if (c >= '0' && c <= '7') {
+    // escape oktal: \0, \101, \377 (maksimal 3 digit)
+    let j = i;
+    let o = '';
+    while (j < src.length && o.length < 3 && src[j] >= '0' && src[j] <= '7') o += src[j++];
+    return [String.fromCharCode(parseInt(o, 8) & 0xff), j];
+  }
   if (c === 'x') {
     let j = i + 1;
     let h = '';
@@ -60,18 +67,29 @@ function readEscape(src: string, i: number): [string, number] {
   return [c, i + 1];
 }
 
+interface Cond {
+  /** cabang ini sedang aktif */
+  active: boolean;
+  /** salah satu cabang #if/#elif sudah dipilih */
+  taken: boolean;
+  sawElse: boolean;
+  line: number;
+}
+
 function tokenize(
   src: string,
   startLine: number,
   macros: Map<string, Macro>,
   includes: string[],
   directives: boolean,
+  conds: Cond[] = [],
 ): Tok[] {
   const out: Tok[] = [];
   const n = src.length;
   let i = 0;
   let line = startLine;
   let lineStart = true;
+  const active = () => conds.every((c) => c.active);
 
   while (i < n) {
     const c = src[i];
@@ -104,10 +122,12 @@ function tokenize(
         }
         text += src[i++];
       }
-      directive(text, dirLine, macros, includes);
+      directive(text, dirLine, macros, includes, conds);
       continue;
     }
     lineStart = false;
+    // bagian yang dimatikan oleh #if/#ifdef: lewati sampai direktif berikutnya
+    if (!active()) { i++; continue; }
 
     // angka
     if (isDigit(c) || (c === '.' && isDigit(src[i + 1] ?? ''))) {
@@ -138,6 +158,12 @@ function tokenize(
           }
         }
         val = parseFloat(src.slice(i, j));
+        if (!isFloat && c === '0' && j - i > 1) {
+          // literal oktal: 010 == 8
+          const digits = src.slice(i + 1, j);
+          if (/[89]/.test(digits)) throw new SketchError(`Angka '${src.slice(i, j)}' tidak valid: awalan 0 berarti bilangan oktal (digit 0–7 saja)`, line);
+          val = parseInt(digits, 8);
+        }
         while (j < n && 'uUlLfF'.includes(src[j])) {
           if (src[j] === 'f' || src[j] === 'F') isFloat = true;
           j++;
@@ -204,16 +230,56 @@ function tokenize(
   return out;
 }
 
-function directive(text: string, line: number, macros: Map<string, Macro>, includes: string[]) {
-  const m = /^#\s*(\w+)\s*(.*)$/.exec(text.trim());
+function directive(text: string, line: number, macros: Map<string, Macro>, includes: string[], conds: Cond[]) {
+  const m = /^#\s*(\w*)\s*([\s\S]*)$/.exec(text.trim());
   if (!m) return;
+  const name = m[1];
   const rest = m[2];
-  if (m[1] === 'include') {
+  const live = conds.every((c) => c.active);
+  // argumen direktif bersyarat tanpa komentar
+  const arg = () => rest.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/, '').trim();
+  switch (name) {
+    case 'if':
+    case 'ifdef':
+    case 'ifndef': {
+      let on = false;
+      if (live) {
+        if (name === 'if') on = ppEval(arg(), line, macros, includes);
+        else {
+          const id = /^[A-Za-z_]\w*/.exec(arg());
+          if (!id) throw new SketchError(`#${name} butuh sebuah nama makro`, line);
+          on = macros.has(id[0]) === (name === 'ifdef');
+        }
+      }
+      // bila induknya mati, seluruh cabang dianggap sudah "diambil" supaya #else tidak menyala
+      conds.push({ active: live && on, taken: !live || on, sawElse: false, line });
+      return;
+    }
+    case 'elif':
+    case 'else': {
+      const c = conds[conds.length - 1];
+      if (!c) throw new SketchError(`#${name} tanpa #if sebelumnya`, line);
+      if (c.sawElse) throw new SketchError(`#${name} setelah #else`, line);
+      if (name === 'else') c.sawElse = true;
+      if (c.taken) { c.active = false; return; }
+      const parentLive = conds.slice(0, -1).every((x) => x.active);
+      const on = name === 'else' ? true : parentLive && ppEval(arg(), line, macros, includes);
+      c.active = on;
+      c.taken = on;
+      return;
+    }
+    case 'endif':
+      if (!conds.length) throw new SketchError('#endif tanpa #if sebelumnya', line);
+      conds.pop();
+      return;
+  }
+  if (!live) return;
+  if (name === 'include') {
     const inc = /[<"]([^>"]+)[>"]/.exec(rest);
     if (inc) includes.push(inc[1].trim());
     return;
   }
-  if (m[1] === 'define') {
+  if (name === 'define') {
     const dm = /^([A-Za-z_]\w*)(\(([^)]*)\))?\s*([\s\S]*)$/.exec(rest);
     if (!dm) throw new SketchError('#define butuh sebuah nama', line);
     const params = dm[2] ? dm[3].split(',').map((s) => s.trim()).filter(Boolean) : null;
@@ -221,10 +287,121 @@ function directive(text: string, line: number, macros: Map<string, Macro>, inclu
     macros.set(dm[1], { params, body });
     return;
   }
-  if (m[1] === 'undef') {
-    macros.delete(rest.trim());
+  if (name === 'undef') {
+    macros.delete(arg());
+    return;
   }
-  // #ifdef / #ifndef / #endif / #pragma … diabaikan
+  if (name === 'error') {
+    throw new SketchError(`#error ${rest.trim()}`, line);
+  }
+  // #pragma, #warning, … diabaikan
+}
+
+/** Evaluasi ekspresi #if / #elif: defined(X), angka, ! && || == != < > <= >= + - * / % & | ^ ~ << >> ? : */
+function ppEval(text: string, line: number, macros: Map<string, Macro>, includes: string[]): boolean {
+  if (!text) throw new SketchError('#if butuh sebuah syarat', line);
+  const raw = tokenize(text, line, macros, includes, false);
+  // ganti defined X / defined(X) sebelum makro diekspansi
+  const pre: Tok[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const t = raw[i];
+    if (t.t === 'id' && t.v === 'defined') {
+      let j = i + 1;
+      const paren = raw[j]?.t === 'op' && raw[j].v === '(';
+      if (paren) j++;
+      const id = raw[j];
+      if (!id || id.t !== 'id') throw new SketchError("defined butuh nama makro, contoh: #if defined(ESP32)", line);
+      if (paren) {
+        j++;
+        if (!(raw[j]?.t === 'op' && raw[j].v === ')')) throw new SketchError("defined( ... ) tidak ditutup dengan ')'", line);
+      }
+      pre.push({ t: 'num', v: '', n: macros.has(id.v) ? 1 : 0, f: false, line });
+      i = j;
+      continue;
+    }
+    pre.push(t);
+  }
+  const toks = expand(pre, macros, 0);
+  let k = 0;
+  const peekOp = (v: string) => toks[k]?.t === 'op' && toks[k].v === v;
+  const fail = (): never => {
+    const t = toks[k];
+    throw new SketchError(`Syarat #if tidak valid${t ? ` di dekat '${t.v}'` : ''}`, line);
+  };
+  const BIN: Record<string, number> = {
+    '||': 1, '&&': 2, '|': 3, '^': 4, '&': 5, '==': 6, '!=': 6, '<': 7, '>': 7, '<=': 7, '>=': 7,
+    '<<': 8, '>>': 8, '+': 9, '-': 9, '*': 10, '/': 10, '%': 10,
+  };
+  const unary = (): number => {
+    const t = toks[k];
+    if (!t) return fail();
+    if (t.t === 'op') {
+      if (t.v === '(') {
+        k++;
+        const v = cond();
+        if (!peekOp(')')) fail();
+        k++;
+        return v;
+      }
+      if (t.v === '!') { k++; return unary() ? 0 : 1; }
+      if (t.v === '-') { k++; return -unary(); }
+      if (t.v === '+') { k++; return unary(); }
+      if (t.v === '~') { k++; return ~unary(); }
+      return fail();
+    }
+    k++;
+    if (t.t === 'num' || t.t === 'chr') {
+      if (t.f) throw new SketchError('Syarat #if harus berupa bilangan bulat', line);
+      return t.n;
+    }
+    if (t.t === 'id') return t.v === 'true' ? 1 : 0; // nama yang tidak didefinisikan bernilai 0
+    return fail();
+  };
+  const bin = (min: number): number => {
+    let l = unary();
+    for (;;) {
+      const t = toks[k];
+      if (!t || t.t !== 'op') break;
+      const p = BIN[t.v];
+      if (p === undefined || p < min) break;
+      k++;
+      const r = bin(p + 1);
+      switch (t.v) {
+        case '||': l = l || r ? 1 : 0; break;
+        case '&&': l = l && r ? 1 : 0; break;
+        case '|': l |= r; break;
+        case '^': l ^= r; break;
+        case '&': l &= r; break;
+        case '==': l = l === r ? 1 : 0; break;
+        case '!=': l = l !== r ? 1 : 0; break;
+        case '<': l = l < r ? 1 : 0; break;
+        case '>': l = l > r ? 1 : 0; break;
+        case '<=': l = l <= r ? 1 : 0; break;
+        case '>=': l = l >= r ? 1 : 0; break;
+        case '<<': l <<= r; break;
+        case '>>': l >>= r; break;
+        case '+': l += r; break;
+        case '-': l -= r; break;
+        case '*': l *= r; break;
+        case '/': if (!r) throw new SketchError('Pembagian dengan nol di syarat #if', line); l = Math.trunc(l / r); break;
+        case '%': if (!r) throw new SketchError('Pembagian dengan nol di syarat #if', line); l %= r; break;
+      }
+    }
+    return l;
+  };
+  function cond(): number {
+    const c = bin(1);
+    if (!peekOp('?')) return c;
+    k++;
+    const a = cond();
+    if (!peekOp(':')) fail();
+    k++;
+    const b = cond();
+    return c ? a : b;
+  }
+  const v = cond();
+  if (k < toks.length) fail();
+  return v !== 0;
 }
 
 function expand(toks: Tok[], macros: Map<string, Macro>, depth: number): Tok[] {
@@ -265,10 +442,26 @@ function expand(toks: Tok[], macros: Map<string, Macro>, depth: number): Tok[] {
   return out;
 }
 
-export function lex(src: string): LexResult {
+/** Makro bawaan papan, seperti yang didefinisikan oleh Arduino IDE. */
+function boardMacros(board: string | undefined): Record<string, number> {
+  const m: Record<string, number> = { ARDUINO: 10819 };
+  if (board === 'esp32') {
+    Object.assign(m, { ESP32: 1, ARDUINO_ARCH_ESP32: 1, ARDUINO_ESP32_DEV: 1 });
+  } else {
+    Object.assign(m, { ARDUINO_AVR_UNO: 1, ARDUINO_ARCH_AVR: 1, __AVR__: 1, __AVR_ATmega328P__: 1 });
+  }
+  return m;
+}
+
+export function lex(src: string, board?: string): LexResult {
   const macros = new Map<string, Macro>();
+  for (const [k, v] of Object.entries(boardMacros(board))) {
+    macros.set(k, { params: null, body: [{ t: 'num', v: String(v), n: v, f: false, line: 0 }] });
+  }
   const includes: string[] = [];
-  const raw = tokenize(src, 1, macros, includes, true);
+  const conds: Cond[] = [];
+  const raw = tokenize(src, 1, macros, includes, true, conds);
+  if (conds.length) throw new SketchError(`#if di baris ${conds[conds.length - 1].line} tidak ditutup dengan #endif`, conds[conds.length - 1].line);
   const toks = expand(raw, macros, 0);
   const lastLine = raw.length ? raw[raw.length - 1].line : 1;
   toks.push({ t: 'eof', v: '<akhir sketsa>', n: 0, f: false, line: lastLine });

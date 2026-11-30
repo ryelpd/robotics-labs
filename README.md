@@ -13,18 +13,22 @@
   - Pemasangan kabel jumper dengan kurva Bezier 3D, panduan langkah demi langkah, dan fitur **Rangkai Otomatis**.
 - **2 Papan Mikrokontroler**
   - **Arduino Uno R3** (ATmega328P, logika 5 V, ADC 10-bit, PWM, I²C `A4/A5`).
-  - **ESP32 DevKit V1** (30-pin, logika 3,3 V, ADC 12-bit, I²C `D21/D22`, simulasi `WiFi` & `HTTPClient`).
-- **26 Komponen & Modul**
+  - **ESP32 DevKit V1** (30-pin, logika 3,3 V, ADC 12-bit, I²C `D21/D22`, SPI `D18/D19/D23`, simulasi `WiFi` & `HTTPClient` GET/POST dengan balasan server yang bisa diatur).
+- **31 Komponen & Modul**
   - **Papan**: Arduino Uno R3, ESP32 DevKit V1, Breadboard 280 lubang.
   - **Keluaran**: LED 5 mm, LED RGB, Buzzer Piezo (WebAudio), LCD 16×2 I²C, 7-Segment 4-Digit (TM1637), OLED 128×64 I²C (SSD1306), Cincin NeoPixel 12-LED (WS2812B).
-  - **Masukan**: Tombol tekan, Potensiometer 10 kΩ, Keypad Matriks 4×4, Joystick Analog 2-Sumbu (KY-023).
-  - **Sensor**: Ultrasonik (HC-SR04), Sensor Cahaya (LDR), Suhu & Kelembapan (DHT11), Sensor Gerak PIR (HC-SR501), Sensor Garis IR (TCRT5000), Pot Bunga & Sensor Kelembapan Tanah (YL-69).
-  - **Aktuator & Daya**: Servo SG90/MG996R (berbagai horn), Motor Gir TT + Roda, Driver Motor L298N, Relay 1-Channel 5V (`COM/NO/NC`), Pompa Air Mini 5V, Kotak Baterai 4×AA.
-- **27 Skenario Terpandu + Mode Eksperimen Bebas**
+  - **Masukan**: Tombol tekan, Potensiometer 10 kΩ, Keypad Matriks 4×4, Joystick Analog 2-Sumbu (KY-023), Pembaca RFID RC522 (SPI, kartu virtual).
+  - **Sensor**: Ultrasonik (HC-SR04), Sensor Cahaya (LDR), Suhu & Kelembapan (DHT11), Sensor Gerak PIR (HC-SR501), Sensor Garis IR (TCRT5000), Pot Bunga & Sensor Kelembapan Tanah (YL-69), Sensor Gas MQ-2 (dengan masa pemanasan), Sensor Hujan (FC-37 + LM393), Timbangan Load Cell + HX711.
+  - **Aktuator & Daya**: Servo SG90/MG996R (berbagai horn), Motor Gir TT + Roda, Driver Motor L298N, Relay 1-Channel 5V (`COM/NO/NC`), Pompa Air Mini 5V, Motor Stepper 28BYJ-48 + ULN2003, Kotak Baterai 4×AA.
+- **46 Skenario Terpandu + Mode Eksperimen Bebas**
   - Mulai dari *Halo, LED*, *Lampu Lalu Lintas*, *Piano Mini*, hingga *Robot Penghindar Rintangan*, *Robot Pengikut Garis (Line Follower)*, *Kunci Brankas Pintar*, *Stasiun Cuaca IoT (ESP32)*, *Smart Greenhouse IoT*, dan *Penyiram Pot Bunga Otomatis*.
+  - Skenario dunia nyata (31–46): *Monitor Tandon Air*, *Inkubator Telur*, *Lampu Koridor Hemat Energi*, *Alarm Rumah dengan PIN*, *Penyeberangan untuk Tunanetra*, *Kipas Termostat*, *Timer Dapur*, *Lengan Pan-Tilt*, *Peringatan Dini Banjir (ESP32)*, *Bel Pintu Pintar (ESP32)*, *Saklar Lampu Jarak Jauh (ESP32)*, *Detektor Kebocoran Gas LPG*, *Atap Jemuran Otomatis*, *Absensi RFID*, *Dispenser Pakan*, dan *Tirai Jendela Otomatis*.
+- **Fisika Umpan Balik**
+  - Aktuator memengaruhi sensor: pompa mengisi tandon (jarak HC-SR04 mengecil), lampu pemanas & kipas mengubah suhu DHT, kipas exhaust membuang gas MQ-2, servo pintu pakan menambah berat di timbangan, pompa membasahi tanah.
 - **Engine Simulasi C++ & Rangkaian Mandiri**
   - Lexer, parser, resolver, dan interpreter dual-path (sync + generator non-blocking untuk `delay`, `pulseIn`, `Serial.parse*`, `HTTPClient`).
-  - Pemodelan net listrik berbasis Union-Find dengan deteksi korsleting dan validasi pin sebelum simulasi berjalan.
+  - Semantik C/C++ yang setia: `int` 16-bit di Uno dan 32-bit di ESP32, overflow & aritmetika unsigned, larik `char` berbatas, preprocessor `#if/#ifdef`, literal oktal, dan peringatan `"teks" + angka`.
+  - Pemodelan net listrik berbasis Union-Find dengan deteksi korsleting (termasuk pin OUTPUT yang beradu dengan rel atau pin lain saat simulasi berjalan) dan validasi pin sebelum simulasi berjalan.
 - **Headless Core & Hosted 3D Embed SDK**
   - `lab-robotika/core`: engine simulasi headless murni TypeScript (tanpa dependensi React/Three.js/DOM).
   - `lab-robotika/embed`: SDK `postMessage` ringan untuk menyematkan simulator 3D interaktif ke LMS atau aplikasi web lain via `<iframe>`.
@@ -61,6 +65,9 @@ Aplikasi akan berjalan di `http://127.0.0.1:5173/` (atau port berikutnya jika su
 | `npm run build:lib` | Build library headless `core` & `embed` + `.d.ts` ke `dist-lib/` |
 | `npm run test:sim` | Menjalankan suite test engine simulasi & seluruh misi (`scripts/sim-test.ts`) |
 | `npm run test:core` | Menjalankan suite test headless core multi-sesi (`scripts/core-test.ts`) |
+| `npm run test:components` | Test komponen tambahan, fisika umpan balik, & misi 42–46 (`scripts/components-test.ts`) |
+| `npm run test:missions` | Test misi 31–41 (`scripts/missions-extra-test.ts`) |
+| `npm test` | Typecheck + seluruh suite test di atas |
 
 ---
 
@@ -94,13 +101,54 @@ const lab = await mountRoboticsLab(document.getElementById('stage')!, {
   mission: 'stasiun-cuaca-esp32',
   ui: 'compact',
   autoWire: true,
-  onSerial: (text) => console.log(text),
 });
 
+lab.on('serial', ({ text }) => console.log(text));
 await lab.start();
 const snapshot = await lab.getSnapshot();
 ```
+
+Opsi tambahan `mountRoboticsLab`:
+
+| Opsi | Default | Keterangan |
+|---|---|---|
+| `targetOrigin` | origin `baseUrl` | Origin iframe; pesan dari origin lain diabaikan |
+| `timeoutMs` | `10000` | Batas waktu tiap perintah (`0` = tanpa batas) |
+| `readyTimeoutMs` | `20000` | Batas waktu iframe siap; bila lewat, promise mount ditolak & iframe dilepas |
+| `hideMissions` | `true` | `false` mengizinkan pengguna membuka pemilih misi |
+| `customMission` | — | Misi kustom; divalidasi (tipe komponen, pin, id ganda) sebelum dimuat |
+
+Jika iframe dimuat ulang, perintah yang sedang berjalan ditolak dan `customMission` diterapkan kembali otomatis.
 Contoh halaman host interaktif tersedia di [`embed-demo.html`](embed-demo.html).
+
+### 3. Iframe Langsung (tanpa SDK)
+Cukup pasang `<iframe>` dengan `?embed=1` dan `mission=<id>`. Dalam mode embed, pengguna **terkunci di simulasi tersebut**: tidak ada beranda/landing, logo tidak bisa diklik, dan pemilih misi disembunyikan.
+
+```html
+<iframe
+  src="https://fable-robotics-microcontroller.ryelpd.workers.dev/?embed=1&mission=halo-led&ui=compact"
+  style="width: 100%; height: 640px; border: 0"
+  allow="autoplay"
+></iframe>
+```
+
+| Parameter | Nilai | Keterangan |
+|---|---|---|
+| `embed` | `1` | Wajib — mengaktifkan mode embed |
+| `mission` | id misi, mis. `halo-led` | Simulasi yang dimuat |
+| `ui` | `full` / `compact` / `stage` | Tata letak (default `full`) |
+| `hideMissions` | `0` | Izinkan pengguna membuka pemilih misi (default terkunci) |
+| `readonly` | `1` | Editor kode hanya-baca |
+| `autoWire` / `autoRun` | `1` | Rangkai otomatis / langsung jalankan |
+| `light` | `0`–`1` | Tingkat cahaya ruang awal |
+
+Di SDK, opsi yang sama tersedia sebagai `hideMissions: false` untuk membuka kunci. Host tetap bisa berganti misi lewat `lab.loadMission(id)`. Id misi yang tidak dikenal ditolak dengan galat (SDK) atau notifikasi (iframe).
+
+### Keamanan Embed
+- Iframe hanya menerima perintah dari `window.parent` — iframe lain di halaman yang sama (iklan, widget) tidak bisa membaca atau mengganti kode siswa.
+- Origin host dikunci: dari parameter `parentOrigin` (diisi otomatis oleh SDK), lalu `location.ancestorOrigins`, lalu `document.referrer`, atau origin permintaan pertama. Event berisi data (serial, telemetri WiFi, galat) hanya dikirim ke origin tersebut.
+- SDK hanya menerima balasan dari origin `baseUrl` (atau `targetOrigin`).
+- Payload perintah divalidasi; misi kustom diperiksa sebelum dimuat.
 
 ---
 
@@ -108,7 +156,9 @@ Contoh halaman host interaktif tersedia di [`embed-demo.html`](embed-demo.html).
 
 ```text
 ├── scripts/
+│   ├── components-test.ts    # Komponen tambahan, fisika umpan balik, misi 42–46
 │   ├── core-test.ts          # Unit test headless core (multi-instance, custom circuit)
+│   ├── missions-extra-test.ts# Misi 31–41
 │   └── sim-test.ts           # Unit test compiler, hardware, & skenario misi
 ├── src/
 │   ├── core/                 # Entrypoint headless core (SimulationSession)

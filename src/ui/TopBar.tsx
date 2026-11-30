@@ -63,7 +63,7 @@ export function TopBar() {
         </button>
       )}
 
-      <button className="mission-chip" disabled={hideMissions} onClick={() => st().setMissionsOpen(true)} title={hideMissions ? m.title : 'Pilih misi'}>
+      <button className="mission-chip" disabled={hideMissions} onClick={() => st().setMissionsOpen(true)} title={hideMissions ? `Misi ${m.no} · ${m.title}` : `Misi ${m.no} · ${m.title} — klik untuk pilih misi`}>
         <span className="mission-no">{m.no}</span>
         <span className="mission-txt">
           <i>{m.level === 'Bebas' ? 'MODE BEBAS' : `MISI · ${m.level.toUpperCase()}`}</i>

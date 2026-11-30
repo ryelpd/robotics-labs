@@ -1,7 +1,6 @@
-import { Component, useEffect, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { useLab } from './lab/store';
 import { sim } from './sim/sim';
-import { Scene } from './three/Scene';
 import { Inspector } from './ui/Inspector';
 import { Landing } from './ui/Landing';
 import { HintPill, MissionsDialog, Toast } from './ui/Overlays';
@@ -9,6 +8,9 @@ import { Palette } from './ui/Palette';
 import { RobotMap } from './ui/RobotMap';
 import { SidePanel } from './ui/SidePanel';
 import { TopBar } from './ui/TopBar';
+
+// Meja 3D (three.js + R3F) dimuat terpisah agar halaman beranda tampil lebih cepat.
+const Scene = lazy(() => import('./three/Scene').then((m) => ({ default: m.Scene })));
 
 class StageBoundary extends Component<{ children: ReactNode }, { err: string | null }> {
   state = { err: null as string | null };
@@ -25,6 +27,29 @@ class StageBoundary extends Component<{ children: ReactNode }, { err: string | n
       );
     }
     return this.props.children;
+  }
+}
+
+/** jaring pengaman terakhir: galat UI tidak boleh menghasilkan layar kosong */
+export class AppBoundary extends Component<{ children: ReactNode }, { err: string | null }> {
+  state = { err: null as string | null };
+  static getDerivedStateFromError(e: Error) {
+    return { err: e.message || String(e) };
+  }
+  componentDidCatch(e: Error) {
+    console.error('[DEV-IO] galat tampilan:', e);
+  }
+  render() {
+    if (!this.state.err) return this.props.children;
+    return (
+      <div className="stage-fail app-fail">
+        <b>Terjadi galat di tampilan</b>
+        <span>{this.state.err}</span>
+        <button className="btn" onClick={() => window.location.reload()}>
+          <span>Muat ulang</span>
+        </button>
+      </div>
+    );
   }
 }
 
@@ -70,6 +95,7 @@ export function App() {
     return <Landing />;
   }
   const isStage = embed.active && embed.ui === 'stage';
+  const missionsLocked = embed.active && embed.hideMissions;
   const cls = [
     'app',
     railMin ? 'rail-min' : '',
@@ -85,7 +111,9 @@ export function App() {
         {!isStage && <Palette />}
         <main className="stage">
           <StageBoundary>
-            <Scene />
+            <Suspense fallback={<div className="stage-loading">Memuat meja 3D…</div>}>
+              <Scene />
+            </Suspense>
           </StageBoundary>
           <HintPill />
           <Inspector />
@@ -95,7 +123,7 @@ export function App() {
         </main>
         {!isStage && <SidePanel />}
       </div>
-      {!isStage && <MissionsDialog />}
+      {!isStage && !missionsLocked && <MissionsDialog />}
     </div>
   );
 }

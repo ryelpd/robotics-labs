@@ -72,13 +72,26 @@ export interface EmbedEventMsg<K extends keyof EmbedEventMap = keyof EmbedEventM
 
 export interface EmbedOptions {
   baseUrl?: string;
+  /**
+   * Origin iframe untuk mengirim & menerima pesan. Default: origin dari `baseUrl`.
+   * Pesan dari origin lain diabaikan. `'*'` mematikan pemeriksaan (tidak disarankan).
+   */
   targetOrigin?: string;
+  /** batas waktu tiap perintah (ms); 0 = tanpa batas. Default 10000. */
+  timeoutMs?: number;
+  /** batas waktu menunggu iframe siap (ms). Default 20000. */
+  readyTimeoutMs?: number;
   mission?: string;
   customMission?: Mission;
   ui?: EmbedUiMode;
   autoWire?: boolean;
   autoRun?: boolean;
   readonly?: boolean;
+  /**
+   * Kunci embed pada misi yang dimuat: pemilih misi disembunyikan dan pengguna tidak bisa
+   * berpindah simulasi dari dalam iframe. Default `true`; isi `false` untuk mengizinkan.
+   * Host tetap bisa mengganti misi lewat `loadMission()` / `loadCustomMission()`.
+   */
   hideMissions?: boolean;
   light?: number;
   width?: string;

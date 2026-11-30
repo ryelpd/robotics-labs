@@ -27,7 +27,8 @@ export function resolveEnd(
   const part = parts[pid];
   if (!part) return key;
   const cands = pinsByLabel(part.type, pinId);
-  if (cands.length <= 1) return key;
+  if (!cands.length) return key;
+  if (cands.length === 1) return pinKey(pid, cands[0].id);
   const [oid, opin] = splitKey(otherKey);
   const other = parts[oid];
   const otherDef = other ? pinsByLabel(other.type, opin)[0] : undefined;
@@ -56,18 +57,29 @@ let autoTimer: ReturnType<typeof setTimeout> | null = null;
 export function autoWire() {
   if (autoTimer) return;
   const startMission = useLab.getState().missionId;
+  const tried = new Set<number>();
   const tick = () => {
     autoTimer = null;
     const s = useLab.getState();
     if (s.missionId !== startMission) return;
     const m = getActiveMission(s);
     const done = stepStatus(m, s.parts, s.wires);
-    const i = done.indexOf(false);
-    if (i < 0) return;
-    const [a, b] = stepPins(m, i, s.parts, s.wires);
-    if (!pinOf(s.parts, a) || !pinOf(s.parts, b)) return;
+    // langkah yang pinnya tidak ada dilewati, bukan menghentikan seluruh proses
+    let i = -1;
+    let pins: [string, string] | null = null;
+    for (let k = 0; k < done.length; k++) {
+      if (done[k] || tried.has(k)) continue;
+      tried.add(k);
+      const cand = stepPins(m, k, s.parts, s.wires);
+      if (pinOf(s.parts, cand[0]) && pinOf(s.parts, cand[1])) {
+        i = k;
+        pins = cand;
+        break;
+      }
+    }
+    if (i < 0 || !pins) return;
     s.setPending(null);
-    s.addWire(a, b);
+    s.addWire(pins[0], pins[1]);
     autoTimer = setTimeout(tick, 170);
   };
   tick();
@@ -81,13 +93,15 @@ export function autoWireInstant() {
   }
   let s = useLab.getState();
   const m = getActiveMission(s);
+  const tried = new Set<number>();
   for (let step = 0; step < m.wires.length; step++) {
     s = useLab.getState();
     const done = stepStatus(m, s.parts, s.wires);
-    const i = done.indexOf(false);
+    const i = done.findIndex((d, k) => !d && !tried.has(k));
     if (i < 0) break;
+    tried.add(i);
     const [a, b] = stepPins(m, i, s.parts, s.wires);
-    if (!pinOf(s.parts, a) || !pinOf(s.parts, b)) break;
+    if (!pinOf(s.parts, a) || !pinOf(s.parts, b)) continue;
     s.addWire(a, b);
   }
   useLab.getState().setPending(null);

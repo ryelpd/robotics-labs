@@ -12,6 +12,7 @@ import { Breadboard } from './parts/Breadboard';
 import { LcdModule, OledModule, Seg7Module } from './parts/Displays';
 import { Battery, L298N, Motor, Servo, Ultrasonic } from './parts/Robot';
 import { Esp32 } from './parts/Esp32';
+import { Hx711Module, Mq2Module, RainModule, RfidModule, StepperModule } from './parts/Extras';
 import { Uno } from './parts/Uno';
 
 const PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -46,6 +47,11 @@ function Model({ part }: { part: PartInst }) {
     case 'motor': return <Motor part={part} />;
     case 'l298n': return <L298N part={part} />;
     case 'battery': return <Battery />;
+    case 'mq2': return <Mq2Module part={part} />;
+    case 'rain': return <RainModule part={part} />;
+    case 'rfid': return <RfidModule part={part} />;
+    case 'hx711': return <Hx711Module part={part} />;
+    case 'stepper': return <StepperModule part={part} />;
   }
 }
 

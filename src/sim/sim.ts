@@ -7,6 +7,7 @@ import { compile, Interp } from './interp';
 import { SketchError } from './lexer';
 import { resetRobot, robot, stepRobot } from './robot';
 import type { SimSnapshot } from '../core/session';
+import { appendTail } from '../core/buffer';
 
 /** Keadaan langsung yang dibaca model 3D tiap frame (di luar React). */
 export const live = {
@@ -46,6 +47,8 @@ class Sim {
   private lastWifiTx = 0;
   private wifiTxUntil = 0;
   private listeners = new Set<SimListener>();
+  /** masalah rangkaian yang sudah dilaporkan selama sesi berjalan (agar tidak berulang) */
+  private reported = new Set<string>();
 
   constructor() {
     this.rt = new Runtime(
@@ -76,6 +79,12 @@ class Sim {
     this.rebuild();
     audio.setMuted(!useLab.getState().sound);
     useLab.subscribe((s, p) => {
+      // Daya dimatikan dari luar (beranda, misi lain, USB dicabut, store): hentikan langsung,
+      // jangan menunggu frame berikutnya — kanvas 3D mungkin sudah tidak dirender.
+      if (this.running && ((p.running && !s.running) || (p.usb && !s.usb) || (s.screen !== p.screen && s.screen === 'landing'))) {
+        this.halt();
+        if (s.running) useLab.getState().setRunning(false);
+      }
       if (s.wires !== p.wires || s.order !== p.order) this.rebuild();
       if (s.missionId !== p.missionId) {
         this.stop();
@@ -92,7 +101,33 @@ class Sim {
     const s = useLab.getState();
     this.circuit.rebuild(s.order.map((id) => s.parts[id]).filter(Boolean), s.wires);
     for (const id of Object.keys(live.parts)) if (!s.parts[id]) delete live.parts[id];
+    audio.prune(new Set(s.order.filter((id) => s.parts[id]?.type === 'buzzer')));
     audio.silence();
+    if (this.running) this.recheck();
+  }
+
+  /** periksa ulang rangkaian saat kabel berubah ketika simulasi berjalan */
+  private recheck() {
+    const st = useLab.getState();
+    // pin OUTPUT yang kini beradu dengan rel daya/pin lain karena kabel baru
+    this.flush();
+    this.rt.checkShorts();
+    const { errors, warnings } = this.circuit.check();
+    if (errors.length) {
+      // korsleting dll. saat daya menyala: matikan seperti papan sungguhan yang drop
+      this.halt();
+      for (const m of errors) st.pushLog('err', m);
+      st.pushLog('sys', 'Daya dimatikan karena masalah rangkaian');
+      st.showToast('err', errors[0]);
+      st.setRunning(false);
+      return;
+    }
+    const fresh = warnings.filter((m) => !this.reported.has(m));
+    for (const m of fresh) {
+      this.reported.add(m);
+      st.pushLog('warn', m);
+    }
+    if (fresh.length) st.showToast('warn', fresh[0]);
   }
 
   /** [kiri, kanan] id motor untuk robot virtual, atau null */
@@ -143,6 +178,7 @@ class Sim {
     st.clearLog();
     st.pushLog('sys', 'Sketsa terunggah · daya menyala');
     for (const m of warnings) st.pushLog('warn', m);
+    this.reported = new Set(warnings);
     if (warnings.length) st.showToast('warn', warnings[0]);
     else st.dismissToast();
 
@@ -234,7 +270,7 @@ class Sim {
       parts,
       robot: this.motors() ? robot.snapshot() : null,
       stepsDone: [...st.stepsDone],
-      serial: this.serialBuf + this.outBuf,
+      serial: appendTail(this.serialBuf, this.outBuf),
       warnings: st.log.filter((l) => l.kind === 'warn').map((l) => l.text),
     };
   }
@@ -243,7 +279,7 @@ class Sim {
     if (!this.outBuf) return;
     const s = this.outBuf;
     this.outBuf = '';
-    this.serialBuf += s;
+    this.serialBuf = appendTail(this.serialBuf, s);
     useLab.getState().pushLog('out', s);
     for (const l of this.listeners) l.onSerial?.(s);
   }

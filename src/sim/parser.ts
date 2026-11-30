@@ -199,7 +199,9 @@ class Parser {
       }
       let def: Node | undefined;
       if (this.eat('=')) def = this.parseAssign();
-      params.push({ type, name, dims, def });
+      // char s[]  sebagai parameter → teks (sama seperti char *s)
+      if (type.base === 'char' && dims === 1) params.push({ type: { ...type, base: 'String' }, name, dims: 0, def });
+      else params.push({ type, name, dims, def });
     } while (this.eat(','));
     this.expect(')', 'setelah daftar parameter');
     return params;
@@ -255,9 +257,12 @@ class Parser {
       if (d.dims.length) d.init = il;
       else if (il.items.length === 1) d.init = il.items[0];
     }
-    // char teks[] = "..."  → diperlakukan sebagai String
+    // char teks[N] / char teks[] = "..."  → larik karakter berakhiran NUL, disimpan sebagai teks
+    // sepanjang kapasitasnya (lihat Interp: carr)
     if (type.base === 'char' && d.dims.length === 1 && (!d.init || d.init.k === 'str')) {
       d.type = { ...type, base: 'String' };
+      d.carr = true;
+      d.cdim = d.dims[0];
       d.dims = [];
     }
     return d;
@@ -524,10 +529,11 @@ class Parser {
       } else if (t.v === '.') {
         this.i++;
         const name = this.tk;
-        if (name.t !== 'id') this.fail("Diharapkan nama fungsi setelah '.'");
+        if (name.t !== 'id') this.fail("Diharapkan nama fungsi atau data setelah '.'");
         this.i++;
-        if (!this.eat('(')) this.fail(`'.${name.v}' harus dipanggil dengan tanda kurung: .${name.v}()`, name.line);
-        e = { k: 'method', obj: e, name: name.v, args: this.parseArgs(), line: t.line };
+        // `.nama` tanpa kurung = membaca data anggota objek pustaka (mis. mfrc522.uid.size)
+        if (this.eat('(')) e = { k: 'method', obj: e, name: name.v, args: this.parseArgs(), line: t.line };
+        else e = { k: 'method', obj: e, name: name.v, args: [], field: true, line: t.line };
       } else if (t.v === '++' || t.v === '--') {
         this.i++;
         e = { k: 'incdec', op: t.v, prefix: false, t: e, line: t.line };
@@ -543,7 +549,8 @@ class Parser {
     const line = t.line;
     if (t.t === 'num') {
       this.i++;
-      return { k: 'num', v: t.n, ty: t.f ? 'float' : 'int', line };
+      // lit: teks literal (akhiran U/L, awalan 0x/0/0b) & mag: besarnya — tipe C ditentukan resolver
+      return { k: 'num', v: t.n, ty: t.f ? 'float' : 'int', lit: t.v, mag: t.n, line };
     }
     if (t.t === 'chr') {
       this.i++;
@@ -585,7 +592,7 @@ class Parser {
   }
 }
 
-export function parse(src: string, classes: Record<string, string>): ProgramAst {
-  const { toks, includes } = lex(src);
+export function parse(src: string, classes: Record<string, string>, board?: string): ProgramAst {
+  const { toks, includes } = lex(src, board);
   return new Parser(toks, classes, includes).program();
 }

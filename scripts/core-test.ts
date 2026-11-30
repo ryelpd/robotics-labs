@@ -87,5 +87,88 @@ function check(name: string, got: unknown, want: unknown) {
   rsim.stop();
 }
 
+// 5. Misi kustom dengan pin tak dikenal: validasi menolak, autoWire tidak menggantung
+{
+  const bad = {
+    id: 'tugas-rusak',
+    parts: [{ id: 'uno', type: 'uno', x: 0, z: 0 }, { id: 'led', type: 'led', x: 40, z: 0 }],
+    wires: [{ a: 'uno.D99', b: 'led.A', note: '' }],
+    code: 'void setup(){}\nvoid loop(){}',
+  };
+  let msg = '';
+  try {
+    createSimulation({ mission: bad as any, autoWire: true });
+  } catch (e) {
+    msg = (e as Error).message;
+  }
+  check('misi kustom pin tak dikenal ditolak', msg.includes('uno.D99'), true);
+
+  let unknown = '';
+  try {
+    createSimulation({ missionId: 'tidak-ada' });
+  } catch (e) {
+    unknown = (e as Error).message;
+  }
+  check('id misi tak dikenal ditolak', unknown.includes('tidak-ada'), true);
+
+  // langkah dengan pin rusak pada misi yang sudah dimuat (dimutasi setelah validasi) tetap berhenti
+  const s = createSimulation({ missionId: 'halo-led' });
+  (s as any).mission = {
+    ...(s as any).mission,
+    wires: [{ a: 'uno.D99', b: 'led.A', note: '' }, ...(s as any).mission.wires],
+  };
+  const t0 = Date.now();
+  const wires = s.autoWire();
+  check('autoWire dengan pin rusak selesai cepat', Date.now() - t0 < 1000, true);
+  check('autoWire tetap memasang langkah yang valid', wires.length, 2);
+  check('autoWire memberi peringatan langkah dilewati', s.snapshot().warnings.some((w) => w.includes('dilewati')), true);
+}
+
+// 6. Props default katalog dipakai headless (sama seperti UI): HC-SR04 tanpa props = 30 cm
+{
+  const code = `
+const int TRIG = 9, ECHO = 10;
+void setup() { Serial.begin(9600); pinMode(TRIG, OUTPUT); pinMode(ECHO, INPUT); }
+void loop() {
+  digitalWrite(TRIG, LOW); delayMicroseconds(2);
+  digitalWrite(TRIG, HIGH); delayMicroseconds(10); digitalWrite(TRIG, LOW);
+  long d = pulseIn(ECHO, HIGH) * 0.0343 / 2;
+  Serial.print("cm="); Serial.println(d);
+  delay(200);
+}`;
+  const s = createSimulation({
+    parts: [
+      { id: 'uno', type: 'uno', x: 0, z: 0 },
+      { id: 'us', type: 'ultrasonic', x: 40, z: 0 },
+    ],
+    wires: [
+      { a: 'uno.5V', b: 'us.VCC' },
+      { a: 'uno.D9', b: 'us.TRIG' },
+      { a: 'uno.D10', b: 'us.ECHO' },
+      { a: 'uno.GND', b: 'us.GND' },
+    ],
+    code,
+  });
+  const r = s.start();
+  check('rangkaian HC-SR04 kustom start ok', r.ok, true);
+  const snap = s.runFor(600);
+  const m = /cm=(\d+)/.exec(snap.serial);
+  const cm = m ? Number(m[1]) : -1;
+  check('HC-SR04 tanpa props membaca ~30 cm (default katalog)', cm >= 29 && cm <= 31, true);
+}
+
+// 7. Buffer serial berbatas
+{
+  const s = createSimulation({
+    parts: [{ id: 'uno', type: 'uno', x: 0, z: 0 }],
+    wires: [],
+    code: 'void setup(){ Serial.begin(115200); }\nvoid loop(){ Serial.println("0123456789012345678901234567890123456789"); }',
+  });
+  s.start();
+  const snap = s.runFor(60_000, { stepMs: 50, maxWallMs: 8000 });
+  check('buffer serial dibatasi (<= 64 KB)', snap.serial.length <= 64 * 1024, true);
+  check('buffer serial tetap berisi keluaran terbaru', snap.serial.endsWith('0123456789\r\n') || snap.serial.endsWith('0123456789\n'), true);
+}
+
 console.log(`\n${pass} lulus, ${fail} gagal`);
 process.exit(fail ? 1 : 0);

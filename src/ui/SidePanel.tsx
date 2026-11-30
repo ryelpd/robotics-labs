@@ -1,11 +1,13 @@
 // Panel kanan: Langkah (panduan misi), Kode (editor), Serial (monitor).
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { endLabel } from '../lab/labels';
 import { autoWire, stepPins } from '../lab/steps';
 import { getActiveMission, useLab, type Tab } from '../lab/store';
 import { sim } from '../sim/sim';
-import { CodeEditor } from './CodeEditor';
 import { IcCheck, IcEye, IcPlay, IcRotate, IcSend, IcTrash, IcWand } from './icons';
+
+// CodeMirror dimuat terpisah (hanya dibutuhkan di meja kerja).
+const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
 
 const LEVEL_CLASS: Record<string, string> = { Pemula: 'lv-1', Menengah: 'lv-2', Lanjut: 'lv-3', Bebas: 'lv-0' };
 
@@ -127,16 +129,23 @@ function CodeTab() {
   const error = useLab((s) => s.error);
   const stale = useLab((s) => s.stale);
   const running = useLab((s) => s.running);
+  const readonly = useLab((s) => s.embed.active && s.embed.readonly);
   return (
     <div className="code-tab">
       <div className="strip">
         <span className="file">sketsa.ino</span>
-        <span className="strip-note">{running && stale ? 'kode berubah — unggah ulang' : 'Arduino C++'}</span>
-        <button className="link" onClick={() => useLab.getState().resetCode()} title="Kembalikan sketsa awal misi ini">
-          <IcRotate size={13} /> Atur ulang
-        </button>
+        <span className="strip-note">
+          {running && stale ? 'kode berubah — unggah ulang' : readonly ? 'Arduino C++ · hanya-baca' : 'Arduino C++'}
+        </span>
+        {!readonly && (
+          <button className="link" onClick={() => useLab.getState().resetCode()} title="Kembalikan sketsa awal misi ini">
+            <IcRotate size={13} /> Atur ulang
+          </button>
+        )}
       </div>
-      <CodeEditor />
+      <Suspense fallback={<div className="editor-loading">Memuat editor…</div>}>
+        <CodeEditor />
+      </Suspense>
       {error && (
         <div className="errbox" role="alert">
           <b>Baris {error.line}</b>

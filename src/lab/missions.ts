@@ -1,5 +1,7 @@
 // Misi terpandu: komponen di meja, kabel yang harus dipasang, sketsa, dan pelajaran.
 import type { PartType } from './catalog';
+import { MISSIONS_C } from './missions-c';
+import { EXTRA_MISSIONS } from './missions-extra';
 
 export interface MissionPart {
   id: string;
@@ -46,7 +48,7 @@ const UKUR_JARAK = `long ukurJarak() {
   return durasi * 0.0343 / 2;          // kecepatan suara -> cm
 }`;
 
-export const MISSIONS: Mission[] = [
+const BASE_MISSIONS: Mission[] = [
   {
     id: 'halo-led',
     no: '01',
@@ -2594,5 +2596,12 @@ void loop() {
     learn: [],
   },
 ];
+
+/** semua misi terpandu (01–46) lalu mode bebas di urutan terakhir */
+export const MISSIONS: Mission[] = (() => {
+  const free = BASE_MISSIONS.filter((m) => m.level === 'Bebas');
+  const guided = BASE_MISSIONS.filter((m) => m.level !== 'Bebas');
+  return [...guided, ...EXTRA_MISSIONS, ...MISSIONS_C, ...free];
+})();
 
 export const missionById = (id: string): Mission => MISSIONS.find((m) => m.id === id) ?? MISSIONS[0];
