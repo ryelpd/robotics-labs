@@ -170,5 +170,27 @@ void loop() {
   check('buffer serial tetap berisi keluaran terbaru', snap.serial.endsWith('0123456789\r\n') || snap.serial.endsWith('0123456789\n'), true);
 }
 
+// 8. Rangkai otomatis versi meja kerja (browser) menuntaskan semua misi dalam satu panggilan
+{
+  const { useLab, getActiveMission } = await import('../src/lab/store');
+  const { autoWireInstant, stepStatus } = await import('../src/lab/steps');
+  const { MISSIONS } = await import('../src/lab/missions');
+  const incomplete: string[] = [];
+  for (const m of MISSIONS) {
+    useLab.getState().loadMission(m.id);
+    autoWireInstant();
+    const st = useLab.getState();
+    const done = stepStatus(getActiveMission(st), st.parts, st.wires);
+    if (done.some((d) => !d)) incomplete.push(`${m.id} ${done.filter(Boolean).length}/${done.length}`);
+  }
+  check('rangkai otomatis (meja) menuntaskan semua misi', incomplete, []);
+  // pemanggilan kedua tidak menambah kabel ganda
+  useLab.getState().loadMission('palang-kereta');
+  autoWireInstant();
+  const n = useLab.getState().wires.length;
+  autoWireInstant();
+  check('rangkai otomatis kedua kali tidak menambah kabel', useLab.getState().wires.length, n);
+}
+
 console.log(`\n${pass} lulus, ${fail} gagal`);
 process.exit(fail ? 1 : 0);

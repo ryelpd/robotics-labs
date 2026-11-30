@@ -15,6 +15,7 @@ import { Circuit, buildNets, type PartLike, type Problems, type WireLike } from 
 import { compile, Interp } from '../sim/interp';
 import { SketchError } from '../sim/lexer';
 import { RobotSim } from '../sim/robot';
+import { WorldRunner, type WorldDef, type WorldPart } from '../sim/world';
 
 export interface SimConfig {
   missionId?: string;
@@ -154,7 +155,25 @@ export class SimulationSession {
 
     this.circuit = new Circuit(
       this.rt.board,
-      (id) => {
+      (id) => this.world.props(id, this.baseProps(id)),
+      () => ({ light: this.light }),
+    );
+    this.rt.io = this.circuit;
+    this.initTail(config);
+  }
+
+  /** Mode Dunia headless: dunia yang menggerakkan sensor & membaca aktuator */
+  readonly world: WorldRunner = new WorldRunner(() => {
+    const parts: WorldPart[] = [...this.parts.values()].map((p) => ({ id: p.id, type: p.type as WorldPart['type'], props: p.props }));
+    return { parts, out: this.outParts, powered: this.running };
+  });
+
+  /** pasang (atau lepas dengan null) dunia nyata tiruan */
+  attachWorld(def: WorldDef | null) {
+    this.world.attach(def);
+  }
+
+  private baseProps(id: string): Record<string, any> {
         const p = this.parts.get(id);
         if (!p) return {};
         if (p.type === 'ultrasonic' && this.robot.bounded && this.motors()) {
@@ -169,10 +188,9 @@ export class SimulationSession {
           return { ...p.props, onLine: this.robot.lineL || this.robot.lineR };
         }
         return p.props;
-      },
-      () => ({ light: this.light }),
-    );
-    this.rt.io = this.circuit;
+  }
+
+  private initTail(config: SimConfig) {
 
     if (config.mission) this.loadMission(config.mission, { autoWire: config.autoWire });
     else if (config.missionId) this.loadMission(config.missionId, { autoWire: config.autoWire });
@@ -248,20 +266,26 @@ export class SimulationSession {
   autoWire(): WireLike[] {
     if (!this.mission) return this.wires.map((w) => ({ a: w.a, b: w.b }));
     const mission = this.mission;
-    // tiap langkah dicoba paling banyak sekali: langkah dengan pin tak dikenal dilewati
-    const tried = new Set<number>();
-    for (let guard = 0; guard <= mission.wires.length; guard++) {
+    // langkah dengan pin tak dikenal dilewati; langkah lain boleh dicoba ulang dengan pin lain
+    // (titik rel breadboard yang dipilih pertama bisa berada di potongan rel lain). Batas iterasi
+    // mencegah perulangan tanpa akhir.
+    const bad = new Set<number>();
+    for (let guard = 0; guard < mission.wires.length * 3; guard++) {
       const done = computeStepsDone(mission, [...this.parts.values()], this.wires);
-      const idx = done.findIndex((d, i) => !d && !tried.has(i));
+      const idx = done.findIndex((d, i) => !d && !bad.has(i));
       if (idx < 0) break;
-      tried.add(idx);
       const w = mission.wires[idx];
       const a = pickPin(w.a, this.parts, this.wires);
       const b = pickPin(w.b, this.parts, this.wires);
       if (!endExists(a, this.parts) || !endExists(b, this.parts)) {
+        bad.add(idx);
         const msg = `Rangkai otomatis: langkah ${idx + 1} dilewati — pin tidak ditemukan (${w.a} → ${w.b}).`;
         pushCapped(this.warnings, msg);
         this.config.onWarn?.(msg);
+        continue;
+      }
+      if (this.wires.some((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a))) {
+        bad.add(idx);
         continue;
       }
       this.wires.push({ a, b });
@@ -340,6 +364,7 @@ export class SimulationSession {
   step(dtSec: number, opts?: { maxWallMs?: number }) {
     const step = Math.min(Math.max(0, dtSec), 0.05);
     const tStart = Date.now();
+    if (this.world.logic) this.world.step(step);
     if (this.running && this.it && this.gen) {
       const it = this.it;
       const t0 = this.target;
