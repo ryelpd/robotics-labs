@@ -13,6 +13,13 @@ export const PWM_PINS = new Set([3, 5, 6, 9, 10, 11]);
 export const ESP32_PINS = new Set([1, 2, 3, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33, 34, 35, 36, 39]);
 export const ESP32_INPUT_ONLY = new Set([34, 35, 36, 39]);
 export const ESP32_ADC_PINS = new Set([2, 4, 12, 13, 14, 15, 25, 26, 27, 32, 33, 34, 35, 36, 39]);
+/** ADC2 dipakai driver WiFi: analogRead() di pin ini tidak andal saat WiFi aktif */
+export const ESP32_ADC2_PINS = new Set([0, 2, 4, 12, 13, 14, 15, 25, 26, 27]);
+/** nama pin analog ESP32 (core Arduino-ESP32, varian esp32 DevKit) → GPIO; A1/A2 (GPIO37/38) tidak ada di DevKit V1 */
+export const ESP32_ANALOG: Record<string, number> = {
+  A0: 36, A3: 39, A4: 32, A5: 33, A6: 34, A7: 35,
+  A10: 4, A12: 2, A13: 15, A14: 13, A15: 12, A16: 14, A17: 27, A18: 25, A19: 26,
+};
 
 export const WL_IDLE_STATUS = 0;
 export const WL_NO_SSID_AVAIL = 1;
@@ -210,6 +217,16 @@ export interface IO {
   pulse(pin: number, level: number, clock: number): number;
   dht(pin: number): { t: number; h: number } | null;
   keypadKey?(rowPins: number[], colPins: number[]): string;
+  /** kondisi korsleting aktif saat ini (pin OUTPUT vs rel / pin OUTPUT lain) */
+  contention?(): { key: string; msg: string }[];
+  /** UID kartu di atas RC522 dengan SDA di pin `ss` ('' = tidak ada) */
+  rfidCard?(ss: number): string;
+  /** bacaan mentah HX711 (null = modul tidak menjawab) */
+  hx711Raw?(dt: number, sck: number): number | null;
+  /** gerakkan stepper; arah efektif 1/−1, 0 = urutan pin salah, null = tak ada stepper bertenaga */
+  stepperStep?(pins: number[], steps: number, rpm: number): number | null;
+  /** balasan server tiruan untuk HTTP GET (diatur di Inspector ESP32) */
+  serverReply?(): string | undefined;
 }
 
 export class Runtime {
@@ -240,12 +257,32 @@ export class Runtime {
     this.txBusyUntil = 0;
     this.seed = 0x2f6e2b1;
     this.warned.clear();
+    this.shorts.clear();
   }
 
   warn(msg: string, key: string) {
     if (this.warned.has(key)) return;
     this.warned.add(key);
     this.onWarn(msg);
+  }
+
+  /** kondisi korsleting yang sedang aktif (key → pesan) */
+  private shorts = new Set<string>();
+
+  /**
+   * Periksa perebutan tegangan (pin OUTPUT melawan rel GND/5V/3.3V, atau dua pin OUTPUT berbeda level)
+   * lewat io.contention(). Tiap kondisi diperingatkan sekali sampai kondisinya hilang.
+   * Aman dipanggil berulang kali; mengembalikan jumlah kondisi yang sedang aktif.
+   */
+  checkShorts(): number {
+    const list = this.io?.contention?.() ?? [];
+    const now = new Set<string>();
+    for (const c of list) {
+      now.add(c.key);
+      if (!this.shorts.has(c.key)) this.onWarn(c.msg);
+    }
+    this.shorts = now;
+    return now.size;
   }
 
   rnd(): number {
@@ -346,6 +383,7 @@ export function makeHost(rt: Runtime): Host {
         if (m === OUTPUT) guardOutput(p, it, 'pinMode');
         it.clock += 3;
         b.setMode(p, m, it.clock);
+        rt.checkShorts();
       },
     },
     digitalWrite: {
@@ -359,7 +397,7 @@ export function makeHost(rt: Runtime): Host {
             `digitalWrite(${pinName(p, b.kind)}, …) tanpa pinMode(${pinName(p, b.kind)}, OUTPUT) — pin belum menjadi keluaran, hanya pull-up lemah`,
             'nomode' + p,
           );
-        }
+        } else rt.checkShorts();
       },
     },
     digitalRead: {
@@ -382,6 +420,13 @@ export function makeHost(rt: Runtime): Host {
           if (!ESP32_ADC_PINS.has(p)) {
             throw it.rte(`analogRead(): ${pinName(p, 'esp32')} tidak memiliki ADC di ESP32`);
           }
+          syncWifi(it.clock);
+          if (ESP32_ADC2_PINS.has(p) && (b.wifi.status === WL_CONNECTED || b.wifi.connectAt >= 0)) {
+            rt.warn(
+              `analogRead(${pinName(p, 'esp32')}): pin ini memakai ADC2, yang dipakai juga oleh WiFi — saat WiFi aktif hasilnya tidak bisa diandalkan di ESP32 asli. Pindahkan sensor ke pin ADC1 (GPIO32–39).`,
+              'adc2wifi' + p,
+            );
+          }
         } else {
           if (p >= 0 && p <= 5) p += 14;
           if (p < 14 || p > 19) throw it.rte(`analogRead(): pin ${a[0]} bukan pin analog — pakai A0 sampai A5`);
@@ -402,12 +447,13 @@ export function makeHost(rt: Runtime): Host {
           rt.warn(`analogWrite(${pinName(p, b.kind)}, …): pin ini tidak punya PWM (~). Pakai pin 3, 5, 6, 9, 10, atau 11`, 'nopwm' + p);
           b.aWrite(p, v >= 128 ? 1 : 0, it.clock);
         } else b.aWrite(p, v / 255, it.clock);
+        rt.checkShorts();
       },
     },
     delay: { ret: 'void', bl: true, argc: [1, 1], fn: (a, it) => { it.clock += Math.max(0, +a[0] || 0) * 1000; } },
     delayMicroseconds: { ret: 'void', bl: true, argc: [1, 1], fn: (a, it) => { it.clock += Math.max(0, +a[0] || 0); } },
-    millis: { ret: 'int', argc: [0, 0], fn: (_a, it) => Math.floor(it.clock / 1000) },
-    micros: { ret: 'int', argc: [0, 0], fn: (_a, it) => Math.floor(it.clock / 4) * 4 },
+    millis: { ret: 'int', ct: 'ulong', argc: [0, 0], fn: (_a, it) => Math.floor(it.clock / 1000) >>> 0 },
+    micros: { ret: 'int', ct: 'ulong', argc: [0, 0], fn: (_a, it) => (Math.floor(it.clock / 4) * 4) >>> 0 },
     tone: {
       ret: 'void', argc: [2, 3],
       fn: (a, it) => {
@@ -417,11 +463,12 @@ export function makeHost(rt: Runtime): Host {
         it.clock += 30;
         if (!(hz > 0)) { b.noTone(p, it.clock); return; }
         b.tone(p, clamp(hz, 31, 20000), a.length > 2 ? +a[2] : 0, it.clock);
+        rt.checkShorts();
       },
     },
     noTone: { ret: 'void', argc: [1, 1], fn: (a, it) => { b.noTone(pin(a[0], it, 'noTone'), it.clock); it.clock += 10; } },
     pulseIn: {
-      ret: 'int', bl: true, argc: [2, 3],
+      ret: 'int', ct: 'ulong', bl: true, argc: [2, 3],
       fn: (a, it) => {
         const p = pin(a[0], it, 'pulseIn');
         const timeout = a.length > 2 ? Math.max(1, +a[2]) : 1e6;
@@ -437,7 +484,7 @@ export function makeHost(rt: Runtime): Host {
 
     // ── matematika ──
     map: {
-      ret: 'int', argc: [5, 5],
+      ret: 'int', ct: 'long', argc: [5, 5],
       fn: (a) => {
         const x = Math.trunc(a[0]), i0 = Math.trunc(a[1]), i1 = Math.trunc(a[2]), o0 = Math.trunc(a[3]), o1 = Math.trunc(a[4]);
         if (i1 === i0) return o0;
@@ -471,7 +518,7 @@ export function makeHost(rt: Runtime): Host {
     isnan: { ret: 'bool', argc: [1, 1], fn: (a) => (Number.isNaN(a[0]) ? 1 : 0) },
     isinf: { ret: 'bool', argc: [1, 1], fn: (a) => (a[0] === Infinity || a[0] === -Infinity ? 1 : 0) },
     random: {
-      ret: 'int', argc: [1, 2],
+      ret: 'int', ct: 'long', argc: [1, 2],
       fn: (a) => {
         const lo = a.length > 1 ? Math.trunc(a[0]) : 0;
         const hi = Math.trunc(a.length > 1 ? a[1] : a[0]);
@@ -565,7 +612,15 @@ export function makeHost(rt: Runtime): Host {
     DHT22: { v: 22, ty: 'int' },
     NULL: { v: 0, ty: 'int' },
   };
-  for (let i = 0; i < 6; i++) consts[`A${i}`] = { v: 14 + i, ty: 'int' };
+  const idHints: Record<string, string> = {};
+  if (b.kind === 'esp32') {
+    for (const [k, v] of Object.entries(ESP32_ANALOG)) consts[k] = { v, ty: 'int' };
+    for (const k of ['A1', 'A2', 'A8', 'A9', 'A11']) {
+      idHints[k] = `${k} tidak tersedia di ESP32 DevKit V1 — pakai A0 (GPIO36), A3 (GPIO39), A4 (GPIO32), A5 (GPIO33), A6 (GPIO34), A7 (GPIO35), atau tulis nomor GPIO langsung`;
+    }
+  } else {
+    for (let i = 0; i < 6; i++) consts[`A${i}`] = { v: 14 + i, ty: 'int' };
+  }
   if (b.kind === 'esp32') {
     consts.VP = { v: 36, ty: 'int' };
     consts.VN = { v: 39, ty: 'int' };
@@ -673,7 +728,8 @@ export function makeHost(rt: Runtime): Host {
         ret: 'void', argc: [1, 1],
         fn: (s, a, it) => {
           const v = +a[0] || 0;
-          s.us = v < 200 ? servoUs(v) : clamp(v, 544, 2400);
+          // seperti pustaka Servo: nilai < 544 = sudut (0–180), selebihnya = lebar pulsa µs
+          s.us = v < 544 ? servoUs(v) : clamp(v, 544, 2400);
           it.clock += 5;
           if (s.pin >= 0) b.servoUs[s.pin] = s.us;
           else rt.warn('Servo.write() dipanggil sebelum Servo.attach(pin) — servo belum tahu pin sinyalnya', 'servoNoAttach');
@@ -747,12 +803,6 @@ export function makeHost(rt: Runtime): Host {
     b.lcd.rows[r] = chars.join('');
     b.lcd.col = Math.min(16, c);
   };
-  const lcdFmt = (a: any[]) => {
-    if (!a.length) return '';
-    if (typeof a[0] === 'number' && !Number.isInteger(a[0])) return fmtFloat(a[0], a[1]);
-    if (typeof a[0] === 'number' && a[1] !== undefined) return toStr(a[0], a[1]);
-    return String(a[0] ?? '');
-  };
   const LiquidCrystal_I2C: ClassDef = {
     header: 'LiquidCrystal_I2C.h',
     make: (a) => ({ addr: a[0] ?? 0x27, cols: a[1] ?? 16, rows: a[2] ?? 2 }),
@@ -778,8 +828,11 @@ export function makeHost(rt: Runtime): Host {
           b.lcd.row = clamp(a[1] | 0, 0, 1);
         },
       },
-      print: { ret: 'int', argc: [1, 2], fn: (_s, a) => { const t = lcdFmt(a); lcdWrite(t); return t.length; } },
-      println: { ret: 'int', argc: [0, 2], fn: (_s, a) => { const t = lcdFmt(a); lcdWrite(t); b.lcd.row = (b.lcd.row + 1) % 2; b.lcd.col = 0; return t.length; } },
+      print: { ret: 'int', argc: [1, 2], fn: (_s, a, _it, n) => { const t = fmtPrint(a, n); lcdWrite(t); return t.length; } },
+      println: {
+        ret: 'int', argc: [0, 2],
+        fn: (_s, a, _it, n) => { const t = fmtPrint(a, n); lcdWrite(t); b.lcd.row = (b.lcd.row + 1) % 2; b.lcd.col = 0; return t.length; },
+      },
       write: { ret: 'int', argc: [1, 1], fn: (_s, a) => { const ch = typeof a[0] === 'number' ? String.fromCharCode(a[0] & 0xff) : String(a[0] ?? ''); lcdWrite(ch.slice(0, 1)); return 1; } },
     },
   };
@@ -969,6 +1022,7 @@ export function makeHost(rt: Runtime): Host {
     '~': [0x08, 0x04, 0x08, 0x10, 0x08],
   };
 
+  const i16 = (v: number) => ((v | 0) << 16) >> 16;
   const oledPx = (s: any, x: number, y: number, c: number) => {
     const ix = x | 0;
     const iy = y | 0;
@@ -977,8 +1031,11 @@ export function makeHost(rt: Runtime): Host {
     s.buf[idx] = c === 2 ? (s.buf[idx] ^ 1) : c ? 1 : 0;
   };
   const oledLine = (s: any, x0: number, y0: number, x1: number, y1: number, c: number) => {
-    let ix0 = x0 | 0, iy0 = y0 | 0;
-    const ix1 = x1 | 0, iy1 = y1 | 0;
+    // koordinat Adafruit GFX bertipe int16_t → panjang garis paling banyak ~65 ribu langkah
+    let ix0 = i16(x0), iy0 = i16(y0);
+    const ix1 = i16(x1), iy1 = i16(y1);
+    // seluruhnya di luar layar → tidak ada yang digambar
+    if ((ix0 < 0 && ix1 < 0) || (iy0 < 0 && iy1 < 0) || (ix0 >= s.w && ix1 >= s.w) || (iy0 >= s.h && iy1 >= s.h)) return;
     const dx = Math.abs(ix1 - ix0), sx = ix0 < ix1 ? 1 : -1;
     const dy = -Math.abs(iy1 - iy0), sy = iy0 < iy1 ? 1 : -1;
     let err = dx + dy;
@@ -990,15 +1047,27 @@ export function makeHost(rt: Runtime): Host {
       if (e2 <= dx) { err += dx; iy0 += sy; }
     }
   };
+  /** isi kotak yang sudah dipotong ke batas layar (fillRect raksasa tetap instan) */
   const oledFillRect = (s: any, x: number, y: number, w: number, h: number, c: number) => {
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) oledPx(s, x + i, y + j, c);
+    const x0 = Math.max(0, x | 0), y0 = Math.max(0, y | 0);
+    const x1 = Math.min(s.w, (x | 0) + (w | 0)), y1 = Math.min(s.h, (y | 0) + (h | 0));
+    for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) oledPx(s, i, j, c);
+  };
+  /** garis horizontal terpotong ke layar */
+  const oledHSpan = (s: any, xa: number, xb: number, y: number, c: number) => {
+    if (y < 0 || y >= s.h) return;
+    const lo = Math.max(0, xa), hi = Math.min(s.w - 1, xb);
+    for (let i = lo; i <= hi; i++) oledPx(s, i, y, c);
   };
   const oledCircle = (s: any, cx: number, cy: number, r: number, c: number, fill: boolean) => {
-    let x = r | 0, y = 0, err = 1 - x;
+    cx = i16(cx); cy = i16(cy); r = i16(r);
+    // lingkaran yang tidak menyentuh layar dilewati
+    if (cx + r < 0 || cx - r >= s.w || cy + r < 0 || cy - r >= s.h) return;
+    let x = r, y = 0, err = 1 - x;
     while (x >= y) {
       if (fill) {
-        for (let i = cx - x; i <= cx + x; i++) { oledPx(s, i, cy + y, c); oledPx(s, i, cy - y, c); }
-        for (let i = cx - y; i <= cx + y; i++) { oledPx(s, i, cy + x, c); oledPx(s, i, cy - x, c); }
+        oledHSpan(s, cx - x, cx + x, cy + y, c); oledHSpan(s, cx - x, cx + x, cy - y, c);
+        oledHSpan(s, cx - y, cx + y, cy + x, c); oledHSpan(s, cx - y, cx + y, cy - x, c);
       } else {
         oledPx(s, cx + x, cy + y, c); oledPx(s, cx + y, cy + x, c);
         oledPx(s, cx - y, cy + x, c); oledPx(s, cx - x, cy + y, c);
@@ -1041,8 +1110,8 @@ export function makeHost(rt: Runtime): Host {
   const Adafruit_SSD1306: ClassDef = {
     header: 'Adafruit_SSD1306.h',
     make: (a) => {
-      const w = a[0] ?? 128;
-      const h = a[1] ?? 64;
+      const w = clamp((a[0] ?? 128) | 0, 1, 128);
+      const h = clamp((a[1] ?? 64) | 0, 1, 64);
       return { w, h, buf: new Uint8Array(w * h), cx: 0, cy: 0, size: 1, color: 1, bg: -1 };
     },
     methods: {
@@ -1064,14 +1133,14 @@ export function makeHost(rt: Runtime): Host {
         fn: (s, a) => { s.color = a[0] | 0; s.bg = a.length > 1 ? (a[1] | 0) : -1; },
       },
       setCursor: { ret: 'void', argc: [2, 2], fn: (s, a) => { s.cx = a[0] | 0; s.cy = a[1] | 0; } },
-      print: { ret: 'int', argc: [1, 2], fn: (s, a) => { const t = lcdFmt(a); oledWrite(s, t); return t.length; } },
-      println: { ret: 'int', argc: [0, 2], fn: (s, a) => { const t = lcdFmt(a); oledWrite(s, t + '\n'); return t.length; } },
+      print: { ret: 'int', argc: [1, 2], fn: (s, a, _it, n) => { const t = fmtPrint(a, n); oledWrite(s, t); return t.length; } },
+      println: { ret: 'int', argc: [0, 2], fn: (s, a, _it, n) => { const t = fmtPrint(a, n); oledWrite(s, t + '\n'); return t.length; } },
       drawPixel: { ret: 'void', argc: [3, 3], fn: (s, a) => oledPx(s, a[0], a[1], a[2] | 0) },
       drawLine: { ret: 'void', argc: [5, 5], fn: (s, a) => oledLine(s, a[0], a[1], a[2], a[3], a[4] | 0) },
       drawRect: {
         ret: 'void', argc: [5, 5],
         fn: (s, a) => {
-          const x = a[0] | 0, y = a[1] | 0, w = a[2] | 0, h = a[3] | 0, c = a[4] | 0;
+          const x = i16(a[0]), y = i16(a[1]), w = i16(a[2]), h = i16(a[3]), c = a[4] | 0;
           if (w <= 0 || h <= 0) return;
           oledLine(s, x, y, x + w - 1, y, c);
           oledLine(s, x, y + h - 1, x + w - 1, y + h - 1, c);
@@ -1079,7 +1148,7 @@ export function makeHost(rt: Runtime): Host {
           oledLine(s, x + w - 1, y, x + w - 1, y + h - 1, c);
         },
       },
-      fillRect: { ret: 'void', argc: [5, 5], fn: (s, a) => oledFillRect(s, a[0] | 0, a[1] | 0, a[2] | 0, a[3] | 0, a[4] | 0) },
+      fillRect: { ret: 'void', argc: [5, 5], fn: (s, a) => oledFillRect(s, i16(a[0]), i16(a[1]), i16(a[2]), i16(a[3]), a[4] | 0) },
       drawCircle: { ret: 'void', argc: [4, 4], fn: (s, a) => oledCircle(s, a[0] | 0, a[1] | 0, a[2] | 0, a[3] | 0, false) },
       fillCircle: { ret: 'void', argc: [4, 4], fn: (s, a) => oledCircle(s, a[0] | 0, a[1] | 0, a[2] | 0, a[3] | 0, true) },
       invertDisplay: { ret: 'void', argc: [1, 1], fn: (_s, a) => { b.oled.invert = !!a[0]; } },
@@ -1166,6 +1235,183 @@ export function makeHost(rt: Runtime): Host {
           if (k === s.lastKey) return 0;
           s.lastKey = k;
           return k.charCodeAt(0) & 0xff;
+        },
+      },
+    },
+  };
+
+  // ── SPI + RFID RC522 (pustaka MFRC522) ──
+  const SPIClass: ClassDef = {
+    header: '',
+    make: () => ({}),
+    methods: {
+      begin: { ret: 'void', argc: [0, 4], fn: (s) => { s.begun = true; } },
+      end: { ret: 'void', argc: [0, 0], fn: (s) => { s.begun = false; } },
+    },
+  };
+  const spiObj = { spi: true, begun: false };
+  const MFRC522_Uid: ClassDef = {
+    header: '',
+    make: () => ({ size: 0, uidByte: new Array(10).fill(0), sak: 0 }),
+    methods: {
+      size: { ret: 'int', ct: 'byte', field: true, fn: (u) => u.size },
+      sak: { ret: 'int', ct: 'byte', field: true, fn: (u) => u.sak },
+      uidByte: { ret: 'arr', st: 'byte', dims: 1, field: true, fn: (u) => u.uidByte },
+    },
+  };
+  const parseUid = (txt: string): number[] =>
+    txt.split(/[\s:-]+/).filter(Boolean).slice(0, 10).map((h) => parseInt(h, 16) & 0xff);
+  const MFRC522: ClassDef = {
+    header: 'MFRC522.h',
+    make: (a, it) => {
+      const ss = a.length >= 1 ? pin(a[0], it, 'MFRC522') : b.kind === 'esp32' ? 5 : 10;
+      const rst = a.length >= 2 ? pin(a[1], it, 'MFRC522') : -1;
+      b.touched[ss] = 1;
+      if (rst >= 0) b.touched[rst] = 1;
+      return { ss, rst, init: false, pending: '', halted: '', uid: { size: 0, uidByte: new Array(10).fill(0), sak: 0 } };
+    },
+    methods: {
+      PCD_Init: {
+        ret: 'void', argc: [0, 2],
+        fn: (s, _a, it) => {
+          if (!spiObj.begun) rt.warn('Panggil SPI.begin() sebelum rfid.PCD_Init() — tanpa itu bus SPI belum aktif', 'rfidSpi');
+          s.init = true;
+          it.clock += 50_000;
+        },
+      },
+      PCD_DumpVersionToSerial: {
+        ret: 'void', argc: [0, 0],
+        fn: (s, _a, it) => {
+          const ok = s.init && rt.io.rfidCard !== undefined;
+          rt.print(ok ? 'Firmware Version: 0x92 = v2.0\r\n' : 'Firmware Version: 0x0 = (unknown)\r\nWARNING: Communication failure, is the MFRC522 properly connected?\r\n', it);
+        },
+      },
+      PCD_PerformSelfTest: { ret: 'bool', argc: [0, 0], fn: (s) => (s.init ? 1 : 0) },
+      PICC_IsNewCardPresent: {
+        ret: 'bool', argc: [0, 0],
+        fn: (s, _a, it) => {
+          it.clock += 1_500;
+          if (!s.init) {
+            rt.warn('rfid.PCD_Init() belum dipanggil di setup() — pembaca belum siap', 'rfidInit');
+            return 0;
+          }
+          const card = rt.io.rfidCard ? rt.io.rfidCard(s.ss) : '';
+          if (!card) {
+            s.halted = '';
+            s.pending = '';
+            return 0;
+          }
+          if (card === s.halted) return 0; // kartu yang sudah di-HaltA tidak menjawab sampai diangkat
+          s.pending = card;
+          return 1;
+        },
+      },
+      PICC_ReadCardSerial: {
+        ret: 'bool', argc: [0, 0],
+        fn: (s, _a, it) => {
+          it.clock += 3_000;
+          if (!s.pending) return 0;
+          const bytes = parseUid(s.pending);
+          s.uid.size = bytes.length;
+          s.uid.uidByte.fill(0);
+          bytes.forEach((v: number, i: number) => { s.uid.uidByte[i] = v; });
+          s.uid.sak = 0x08; // MIFARE Classic 1K
+          s.current = s.pending;
+          return 1;
+        },
+      },
+      PICC_HaltA: { ret: 'int', argc: [0, 0], fn: (s) => { s.halted = s.current || s.pending; s.pending = ''; return 0; } },
+      PCD_StopCrypto1: { ret: 'void', argc: [0, 0], fn: () => undefined },
+      uid: { ret: 'obj', cls: 'MFRC522_Uid', field: true, fn: (s) => s.uid },
+    },
+  };
+
+  // ── HX711 (penguat load cell 24-bit, pustaka bogde/HX711) ──
+  const hxRead = (s: any, it: Interp): number => {
+    it.clock += 100_000; // 10 sampel per detik
+    const v = rt.io.hx711Raw ? rt.io.hx711Raw(s.dt, s.sck) : null;
+    if (v === null) {
+      rt.warn('HX711 tidak menjawab — periksa kabel DT/SCK, VCC, dan GND', 'hxNoResp');
+      return 0;
+    }
+    return v;
+  };
+  const hxAvg = (s: any, a: any[], it: Interp): number => {
+    const n = Math.max(1, Math.min(50, (a.length ? +a[0] : 1) | 0));
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += hxRead(s, it);
+    return sum / n;
+  };
+  const HX711: ClassDef = {
+    header: 'HX711.h',
+    make: () => ({ dt: -1, sck: -1, offset: 0, scale: 1 }),
+    methods: {
+      begin: {
+        ret: 'void', argc: [2, 3],
+        fn: (s, a, it) => {
+          s.dt = pin(a[0], it, 'HX711.begin');
+          s.sck = pin(a[1], it, 'HX711.begin');
+          guardOutput(s.sck, it, 'HX711.begin');
+          b.mode[s.sck] = OUTPUT;
+          b.touched[s.dt] = 1;
+          b.touched[s.sck] = 1;
+        },
+      },
+      is_ready: { ret: 'bool', argc: [0, 0], fn: (s) => (s.dt >= 0 && rt.io.hx711Raw?.(s.dt, s.sck) != null ? 1 : 0) },
+      wait_ready: { ret: 'void', bl: true, argc: [0, 1], fn: (_s, _a, it) => { it.clock += 100_000; } },
+      read: { ret: 'int', ct: 'long', bl: true, argc: [0, 0], fn: (s, _a, it) => Math.round(hxRead(s, it)) },
+      read_average: { ret: 'int', ct: 'long', bl: true, argc: [0, 1], fn: (s, a, it) => Math.round(hxAvg(s, a, it)) },
+      get_value: { ret: 'float', bl: true, argc: [0, 1], fn: (s, a, it) => hxAvg(s, a, it) - s.offset },
+      get_units: { ret: 'float', bl: true, argc: [0, 1], fn: (s, a, it) => (hxAvg(s, a, it) - s.offset) / (s.scale || 1) },
+      tare: {
+        ret: 'void', bl: true, argc: [0, 1],
+        fn: (s, a, it) => { s.offset = Math.round(hxAvg(s, a.length ? a : [10], it)); },
+      },
+      set_scale: { ret: 'void', argc: [0, 1], fn: (s, a) => { s.scale = a.length ? +a[0] || 1 : 1; } },
+      get_scale: { ret: 'float', argc: [0, 0], fn: (s) => s.scale },
+      set_offset: { ret: 'void', argc: [1, 1], fn: (s, a) => { s.offset = +a[0] || 0; } },
+      get_offset: { ret: 'int', ct: 'long', argc: [0, 0], fn: (s) => s.offset },
+      power_down: { ret: 'void', argc: [0, 0], fn: () => undefined },
+      power_up: { ret: 'void', argc: [0, 0], fn: () => undefined },
+    },
+  };
+
+  // ── Stepper (pustaka Stepper.h, 4 kabel) ──
+  const Stepper: ClassDef = {
+    header: 'Stepper.h',
+    make: (a, it) => {
+      if (a.length !== 5) throw it.rte('Stepper butuh 5 argumen: Stepper(langkahPerPutaran, IN1, IN3, IN2, IN4)');
+      const steps = Math.max(1, +a[0] | 0);
+      const pins = [a[1], a[2], a[3], a[4]].map((v: any) => pin(v, it, 'Stepper'));
+      for (const p of pins) {
+        guardOutput(p, it, 'Stepper');
+        b.mode[p] = OUTPUT;
+        b.touched[p] = 1;
+      }
+      return { steps, pins, rpm: 0 };
+    },
+    methods: {
+      setSpeed: { ret: 'void', argc: [1, 1], fn: (s, a) => { s.rpm = Math.max(0, +a[0] || 0); } },
+      step: {
+        ret: 'void', bl: true, argc: [1, 1],
+        fn: (s, a, it) => {
+          const n = Math.trunc(+a[0] || 0);
+          if (!n) return;
+          if (s.rpm <= 0) {
+            rt.warn('Panggil setSpeed(rpm) sebelum step() — kecepatan stepper masih 0', 'stepperNoSpeed');
+            return;
+          }
+          // waktu per langkah seperti pustaka Stepper: 60 detik / (langkah per putaran × rpm)
+          it.clock += Math.abs(n) * (60e6 / (s.steps * s.rpm));
+          if (s.rpm > 17) {
+            rt.warn(`Stepper ${s.rpm} rpm terlalu cepat — 28BYJ-48 hanya kuat ±15 rpm, motor tergelincir dan tidak berputar`, 'stepperFast');
+            rt.io.stepperStep?.(s.pins, 0, s.rpm);
+            return;
+          }
+          const dir = rt.io.stepperStep ? rt.io.stepperStep(s.pins, n, s.rpm) : null;
+          if (dir === 0) {
+            rt.warn('Stepper hanya bergetar: urutan pin salah. Untuk 28BYJ-48 + ULN2003 tulis Stepper(2048, IN1, IN3, IN2, IN4)', 'stepperOrder');
+          }
         },
       },
     },
@@ -1269,7 +1515,8 @@ export function makeHost(rt: Runtime): Host {
           if (b.wifi.status !== WL_CONNECTED) return -1;
           b.wifi.txCount++;
           b.wifi.lastUrl = s.url;
-          s.resp = '{"status":"ok"}';
+          const reply = rt.io.serverReply?.();
+          s.resp = reply !== undefined && reply !== '' ? reply : '{"status":"ok"}';
           return 200;
         },
       },
@@ -1292,13 +1539,21 @@ export function makeHost(rt: Runtime): Host {
       Keypad,
       WiFiClass,
       HTTPClient,
+      SPIClass,
+      MFRC522,
+      MFRC522_Uid,
+      HX711,
+      Stepper,
       Serial: { header: '', make: () => ({}), methods: serial },
     },
     objects: {
       Serial: { cls: 'Serial', inst: { serial: true } },
       WiFi: { cls: 'WiFiClass', inst: { wifi: true } },
       Wire: { cls: 'TwoWire', inst: { wire: true } },
+      SPI: { cls: 'SPIClass', inst: spiObj },
     },
     warn: (msg, key) => rt.warn(msg, key),
+    kind: b.kind,
+    idHints,
   };
 }

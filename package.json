@@ -10,6 +10,9 @@
     "typecheck": "tsc --noEmit",
     "test:sim": "tsx scripts/sim-test.ts",
     "test:core": "tsx scripts/core-test.ts",
+    "test:components": "tsx scripts/components-test.ts",
+    "test:missions": "tsx scripts/missions-extra-test.ts",
+    "test": "npm run typecheck && npm run test:sim && npm run test:core && npm run test:components && npm run test:missions",
     "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.lib.json"
   },
   "exports": {

@@ -1,6 +1,8 @@
 // Mesin simulasi headless murni TypeScript (tanpa ketergantungan React, DOM, atau Three.js).
-import { pinKey, pinsByLabel } from '../lab/catalog';
-import { missionById, type Mission, type MissionPart } from '../lab/missions';
+import { CATALOG, findPin, pinKey, pinsByLabel, type PartType } from '../lab/catalog';
+import { MISSIONS, type Mission, type MissionPart } from '../lab/missions';
+import { normalizeMission } from '../lab/validate';
+import { appendTail, pushCapped } from './buffer';
 import {
   INPUT_PULLUP,
   OUTPUT,
@@ -79,12 +81,27 @@ function splitKey(key: string): [string, string] {
   return i < 0 ? [key, ''] : [key.slice(0, i), key.slice(i + 1)];
 }
 
+/** buat instance komponen dengan props default katalog (sama seperti meja kerja di browser) */
+function makePart(p: { id: string; type: PartType; props?: Record<string, any> }): PartLike {
+  const def = CATALOG[p.type];
+  if (!def) throw new Error(`Tipe komponen tidak dikenal: "${String(p.type)}" (id "${p.id}").`);
+  return { id: p.id, type: p.type, props: { ...def.props, ...(p.props ?? {}) } };
+}
+
+/** apakah ujung "idKomponen.PIN" merujuk pin yang benar-benar ada */
+function endExists(key: string, parts: Map<string, PartLike>): boolean {
+  const [pid, pinId] = splitKey(key);
+  const part = parts.get(pid);
+  return !!part && !!findPin(part.type as PartType, pinId);
+}
+
 function pickPin(key: string, parts: Map<string, PartLike>, wires: WireLike[]): string {
   const [pid, pinId] = splitKey(key);
   const part = parts.get(pid);
   if (!part) return key;
   const cands = pinsByLabel(part.type, pinId);
-  if (cands.length <= 1) return key;
+  if (!cands.length) return key;
+  if (cands.length === 1) return pinKey(pid, cands[0].id);
   let best = pinKey(pid, cands[0].id);
   let bestUsed = Infinity;
   for (const c of cands) {
@@ -125,11 +142,11 @@ export class SimulationSession {
     this.rt = new Runtime(
       null as any,
       (chunk) => {
-        this.serialBuf += chunk;
+        this.serialBuf = appendTail(this.serialBuf, chunk);
         this.config.onSerial?.(chunk);
       },
       (msg) => {
-        this.warnings.push(msg);
+        pushCapped(this.warnings, msg);
         this.config.onWarn?.(msg);
       },
     );
@@ -161,6 +178,7 @@ export class SimulationSession {
   private rebuild() {
     const list = [...this.parts.values()];
     this.circuit.rebuild(list, this.wires);
+    if (this.running) this.rt.checkShorts();
     for (const id of Object.keys(this.outParts)) {
       if (!this.parts.has(id)) delete this.outParts[id];
     }
@@ -179,12 +197,17 @@ export class SimulationSession {
 
   loadMission(idOrMission: string | Mission, opts?: { autoWire?: boolean }) {
     this.stop();
-    const m = typeof idOrMission === 'string' ? missionById(idOrMission) : idOrMission;
+    let m: Mission;
+    if (typeof idOrMission === 'string') {
+      const found = MISSIONS.find((x) => x.id === idOrMission);
+      if (!found) throw new Error(`Misi tidak dikenal: "${idOrMission}".`);
+      m = found;
+    } else {
+      m = MISSIONS.includes(idOrMission) ? idOrMission : normalizeMission(idOrMission);
+    }
     this.mission = m;
     this.parts.clear();
-    for (const p of m.parts) {
-      this.parts.set(p.id, { id: p.id, type: p.type, props: { ...(p.props ?? {}) } });
-    }
+    for (const p of m.parts) this.parts.set(p.id, makePart(p));
     this.wires = [];
     this.code = m.code;
     this.outParts = {};
@@ -197,11 +220,13 @@ export class SimulationSession {
 
   setCircuit(parts: MissionPart[], wires: WireLike[]) {
     this.stop();
-    this.mission = null;
-    this.parts.clear();
+    const next = new Map<string, PartLike>();
     for (const p of parts) {
-      this.parts.set(p.id, { id: p.id, type: p.type, props: { ...(p.props ?? {}) } });
+      if (next.has(p.id)) throw new Error(`Id komponen ganda: "${p.id}".`);
+      next.set(p.id, makePart(p));
     }
+    this.mission = null;
+    this.parts = next;
     this.wires = wires.map((w) => ({ a: w.a, b: w.b }));
     this.outParts = {};
     this.rebuild();
@@ -213,14 +238,24 @@ export class SimulationSession {
   }
 
   autoWire(): WireLike[] {
-    if (!this.mission) return this.wires;
-    for (;;) {
-      const done = computeStepsDone(this.mission, [...this.parts.values()], this.wires);
-      const idx = done.indexOf(false);
+    if (!this.mission) return this.wires.map((w) => ({ a: w.a, b: w.b }));
+    const mission = this.mission;
+    // tiap langkah dicoba paling banyak sekali: langkah dengan pin tak dikenal dilewati
+    const tried = new Set<number>();
+    for (let guard = 0; guard <= mission.wires.length; guard++) {
+      const done = computeStepsDone(mission, [...this.parts.values()], this.wires);
+      const idx = done.findIndex((d, i) => !d && !tried.has(i));
       if (idx < 0) break;
-      const w = this.mission.wires[idx];
+      tried.add(idx);
+      const w = mission.wires[idx];
       const a = pickPin(w.a, this.parts, this.wires);
       const b = pickPin(w.b, this.parts, this.wires);
+      if (!endExists(a, this.parts) || !endExists(b, this.parts)) {
+        const msg = `Rangkai otomatis: langkah ${idx + 1} dilewati — pin tidak ditemukan (${w.a} → ${w.b}).`;
+        pushCapped(this.warnings, msg);
+        this.config.onWarn?.(msg);
+        continue;
+      }
       this.wires.push({ a, b });
     }
     this.rebuild();
@@ -233,7 +268,7 @@ export class SimulationSession {
 
   setPartProp(partId: string, key: string, value: any) {
     const p = this.parts.get(partId);
-    if (!p) return;
+    if (!p || key === '__proto__' || key === 'constructor' || key === 'prototype') return;
     p.props = { ...p.props, [key]: value };
   }
 
@@ -306,7 +341,7 @@ export class SimulationSession {
         this.stop();
         if (e instanceof SketchError) {
           const msg = `Baris ${e.line}: ${e.message}`;
-          this.warnings.push(msg);
+          pushCapped(this.warnings, msg);
           this.config.onWarn?.(msg);
         } else {
           throw e;

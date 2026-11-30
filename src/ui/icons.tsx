@@ -112,6 +112,45 @@ const ICONS: Record<PartType, React.ReactNode> = {
       <path d="M16 14V7M16 11c-3 0-4-2.5-4-4 2.5 0 4 1.5 4 4zM16 10c3 0 4-2.5 4-4-2.5 0-4 1.5-4 4z" />
     </>
   ),
+  mq2: (
+    <>
+      <rect x="4" y="18" width="24" height="9" rx="1.5" />
+      <path d="M10 18v-4a6 6 0 0 1 12 0v4" />
+      <path d="M13 14h6M13 11.5h6" opacity=".6" />
+      <path d="M8 8c1-1.5 0-3 1-4.5M24 8c1-1.5 0-3 1-4.5" opacity=".7" />
+    </>
+  ),
+  rain: (
+    <>
+      <rect x="11" y="15" width="18" height="12" rx="1" />
+      <path d="M14 18h12M14 21h12M14 24h12" opacity=".55" />
+      <rect x="3" y="19" width="6" height="6" rx="1" />
+      <path d="M8 5c-1.6 2-1.6 3.8 0 4.6 1.6-.8 1.6-2.6 0-4.6zM17 3c-1.6 2-1.6 3.8 0 4.6 1.6-.8 1.6-2.6 0-4.6zM25 6c-1.6 2-1.6 3.8 0 4.6 1.6-.8 1.6-2.6 0-4.6z" />
+    </>
+  ),
+  rfid: (
+    <>
+      <rect x="4" y="7" width="20" height="18" rx="1.5" />
+      <rect x="8" y="11" width="12" height="10" rx="1.5" opacity=".6" />
+      <path d="M26 11c1.6 1.3 1.6 8.7 0 10M28.5 8.5c2.6 2.4 2.6 12.6 0 15" />
+    </>
+  ),
+  hx711: (
+    <>
+      <path d="M5 13h22" />
+      <path d="M9 13l2-5h10l2 5" />
+      <rect x="7" y="17" width="18" height="5" rx="1" />
+      <path d="M12 22v4h8v-4" />
+    </>
+  ),
+  stepper: (
+    <>
+      <circle cx="20" cy="16" r="8" />
+      <circle cx="20" cy="16" r="2" />
+      <rect x="3" y="9" width="8" height="14" rx="1" />
+      <path d="M11 13h3M11 16h3M11 19h3" opacity=".6" />
+    </>
+  ),
   pump: (
     <>
       <rect x="7" y="13" width="14" height="14" rx="2" />

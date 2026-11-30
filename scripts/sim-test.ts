@@ -3,7 +3,7 @@ import { compile, Interp } from '../src/sim/interp';
 import { Runtime, WL_CONNECTED, makeHost, type BoardKind, type IO } from '../src/sim/arduino';
 import { Circuit, buildNets } from '../src/sim/circuit';
 import { RobotSim, TRACK, lineAt } from '../src/sim/robot';
-import { missionById } from '../src/lab/missions';
+import { MISSIONS, missionById } from '../src/lab/missions';
 import { SketchError } from '../src/sim/lexer';
 
 function run(src: string, ms: number, io: Partial<IO> = {}, input = '', kind: BoardKind = 'uno') {
@@ -915,6 +915,307 @@ expectError('fungsi tak dikenal', 'void setup() { digitalwrite(13, 1); }\nvoid l
     sim.stepMs(80);
     check('penghitung-pengunjung: 1 orang keluar -> jumlah 0, relay OFF', sim.out.relay?.on === 0 && (sim.out.lampu?.b ?? 0) < 0.1, true);
   }
+}
+
+// ───────── Regresi mesin simulasi (perbaikan tinjauan) ─────────
+
+// helper: rangkaian nyata (Circuit) + sketsa
+function runCircuit(
+  parts: { id: string; type: any; props?: Record<string, any> }[],
+  wires: { a: string; b: string }[],
+  src: string,
+  ms: number,
+  kind: BoardKind = 'uno',
+) {
+  let out = '';
+  const warns: string[] = [];
+  const rt = new Runtime({ digitalIn: () => 0, analogIn: () => 0, pulse: () => 0, dht: () => null }, (s) => { out += s; }, (w) => warns.push(w));
+  rt.reset(kind);
+  const props: Record<string, Record<string, any>> = {};
+  for (const p of parts) props[p.id] = { ...(p.props ?? {}) };
+  const circ = new Circuit(rt.board, (id) => props[id] ?? {}, () => ({ light: 0.5 }));
+  circ.rebuild(parts.map((p) => ({ id: p.id, type: p.type, props: props[p.id] })), wires);
+  circ.powered = true;
+  rt.io = circ;
+  const host = makeHost(rt);
+  const it = new Interp(compile(src, host), host);
+  const gen = it.main();
+  const step = (dur: number) => {
+    const end = it.clock + dur * 1000;
+    let target = it.clock;
+    while (target < end) {
+      const t0 = target;
+      target += 16000;
+      it.deadline = target;
+      let guard = 0;
+      while (it.clock < target) {
+        it.budget = 5000;
+        if (gen.next().done) break;
+        if (++guard > 1e5) throw new Error('macet');
+      }
+      rt.board.frame(t0, target);
+    }
+  };
+  step(ms);
+  return { rt, circ, warns, step, getOut: () => out };
+}
+const lines = (r: { out: string }) => r.out.split('\n').filter((l) => l !== '');
+
+// R1. lebar int bergantung papan
+{
+  const src = `void setup() { Serial.begin(9600);
+    int x = 40000; Serial.println(x);
+    unsigned int u = 0; u--; Serial.println(u);
+    Serial.println(sizeof(int));
+    int big = 2147483647; big++; Serial.println(big);
+  } void loop() {}`;
+  check('R1 Uno: int 16-bit', lines(run(src, 50)), ['-25536', '65535', '2', '0']);
+  check('R1 ESP32: int 32-bit', lines(run(src, 50, {}, '', 'esp32')), ['40000', '4294967295', '4', '-2147483648']);
+}
+
+// R2. konversi aritmetika C (hasil antara dipotong ke lebar int)
+{
+  const src = `void setup() { Serial.begin(9600);
+    long ms = 60 * 1000; Serial.println(ms);
+    int a = 300; long b = a * 300; Serial.println(b);
+    Serial.println(60000L * 1);
+    long c = 1000L * 1000; Serial.println(c);
+    unsigned long h = 123456789UL; h = h * 1103515245UL + 12345; Serial.println(h);
+    long d = (long)a * 300; Serial.println(d);
+    int e = 32767; e = e + 1; Serial.println(e);
+    Serial.println(40000);
+    Serial.println(-32768 / -1);
+  } void loop() {}`;
+  check('R2 Uno: aritmetika int 16-bit', lines(run(src, 50)),
+    ['-5536', '24464', '60000', '1000000', '231794730', '90000', '-32768', '40000', '32768']);
+  check('R2 ESP32: aritmetika int 32-bit', lines(run(src, 50, {}, '', 'esp32')),
+    ['60000', '90000', '60000', '1000000', '231794730', '90000', '32768', '40000', '32768']);
+}
+
+// R3. semantik unsigned
+{
+  const src = `void setup() { Serial.begin(9600);
+    unsigned long y = 0x80000000UL;
+    Serial.println((y & 0x80000000UL) == 0x80000000UL);
+    unsigned int a = 5;
+    Serial.println(a - 10 > 0);
+    Serial.println(a - 10);
+    unsigned long z = 0xF0000000UL; Serial.println(z >> 28);
+    int s = -16; Serial.println(s >> 2);
+    Serial.println(-1 < 0u);
+    Serial.println(~0u);
+    unsigned long t0 = 4294967000UL; unsigned long t1 = 200; Serial.println(t1 - t0);
+  } void loop() {}`;
+  check('R3 Uno: unsigned', lines(run(src, 50)), ['1', '1', '65531', '15', '-4', '0', '65535', '496']);
+  check('R3 ESP32: unsigned', lines(run(src, 50, {}, '', 'esp32')), ['1', '1', '4294967291', '15', '-4', '0', '4294967295', '496']);
+}
+
+// R4. LCD & OLED print sesuai tipe
+{
+  const r = run(
+    `#include <LiquidCrystal_I2C.h>
+     LiquidCrystal_I2C lcd(0x27, 16, 2);
+     void setup() { lcd.init();
+       char k = 'A'; float t = 25.0;
+       lcd.setCursor(0, 0); lcd.print(k); lcd.print(' '); lcd.print(t);
+       lcd.setCursor(0, 1); lcd.print(3.14159, 3); lcd.print(' '); lcd.print(255, HEX);
+     } void loop() {}`,
+    50,
+  );
+  check('R4 LCD char/float/digits/HEX', r.rt.board.lcd.rows, ['A 25.00         ', '3.142 FF        ']);
+  const oled = (body: string) => run(
+    `#include <Adafruit_SSD1306.h>
+     Adafruit_SSD1306 d(128, 64, &Wire, -1);
+     void setup() { d.begin(SSD1306_SWITCHCAPVCC, 0x3C); d.clearDisplay(); d.setCursor(0, 0); ${body} d.display(); } void loop() {}`,
+    50, {}, '', 'esp32',
+  ).rt.board.oled.buf.join('');
+  check('R4 OLED print(char) == print("A")', oled(`char k = 'A'; d.print(k);`), oled(`d.print("A");`));
+  check('R4 OLED print(float) == "25.00"', oled(`float t = 25.0; d.println(t);`), oled(`d.println("25.00");`));
+  check('R4 OLED print(255, HEX) == "FF"', oled(`d.print(255, HEX);`), oled(`d.print("FF");`));
+}
+
+// R5. larik char berakhiran NUL
+{
+  const r = run(
+    `char buf[10]; char s[] = "abc"; char t[8] = "hi";
+     int n = 0;
+     void setup() { Serial.begin(9600);
+       buf[0] = 'H'; buf[1] = 'i'; buf[2] = 0; Serial.println(buf);
+       Serial.println(sizeof(buf)); Serial.println(sizeof(s));
+       s[1] = 'X'; Serial.println(s);
+       t[2] = '!'; Serial.println(t);
+       String w = String(buf) + "/" + t; Serial.println(w);
+     }
+     void loop() {
+       while (Serial.available() > 0 && n < 9) { buf[n++] = Serial.read(); buf[n] = '\\0'; }
+       if (n >= 3) { Serial.println(buf); n = 0; while (true) { delay(1000); } }
+     }`,
+    200, {}, 'xyz',
+  );
+  check('R5 char buf[N] berakhiran NUL', lines(r), ['Hi', '10', '4', 'aXc', 'hi!', 'Hi/hi!', 'xyz']);
+  expectError('R5 tulis di luar larik char', 'char b[4];\nvoid setup() {\n  b[4] = 1;\n}\nvoid loop() {}', /di luar batas/, 3);
+  expectError('R5 teks tidak muat di larik char', 'char b[3] = "abc";\nvoid setup() {}\nvoid loop() {}', /tidak|hanya/);
+}
+
+// R6. pin analog ESP32 + peringatan ADC2/WiFi
+{
+  const r = run(
+    `#include <WiFi.h>
+     void setup() { Serial.begin(115200);
+       Serial.println(A0); Serial.println(A3); Serial.println(A4); Serial.println(A5); Serial.println(A6); Serial.println(A7);
+       analogRead(4);
+       WiFi.begin("Lab", "rahasia");
+       while (WiFi.status() != WL_CONNECTED) delay(100);
+       analogRead(A0); analogRead(4); analogRead(4);
+     } void loop() {}`,
+    1600, {}, '', 'esp32',
+  );
+  check('R6 ESP32 A0/A3/A4/A5/A6/A7 = GPIO36/39/32/33/34/35', lines(r), ['36', '39', '32', '33', '34', '35']);
+  const adc2 = r.warns.filter((w) => /ADC2/.test(w) && /WiFi/.test(w));
+  check('R6 ESP32 analogRead ADC2 saat WiFi aktif → 1 peringatan', adc2.length, 1);
+  expectError('R6 ESP32 A1 tidak ada', 'void setup() { analogRead(A1); }\nvoid loop() {}', /A1 tidak tersedia di ESP32/, 1, 'esp32');
+  check('R6 Uno A0 tetap 14', lines(run('void setup() { Serial.begin(9600); Serial.println(A0); } void loop() {}', 20)), ['14']);
+}
+
+// R7. bawaan yang bisa membekukan tab dibatasi
+{
+  const t0 = Date.now();
+  const r = run(
+    `#include <Adafruit_SSD1306.h>
+     Adafruit_SSD1306 d(128, 64, &Wire, -1);
+     void setup() { d.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+       d.fillRect(0, 0, 30000, 30000, 1);
+       d.drawCircle(64, 32, 1e8, 1); d.fillCircle(64, 32, 30000, 1);
+       d.drawLine(-30000, -30000, 30000, 30000, 1); d.drawLine(1e9, 0, -1e9, 63, 1);
+       d.drawRect(-20000, -20000, 30000, 30000, 1);
+       d.display(); } void loop() {}`,
+    50,
+  );
+  check('R7 OLED bentuk raksasa selesai cepat', Date.now() - t0 < 1500, true);
+  check('R7 OLED fillRect raksasa memenuhi layar', r.rt.board.oled.buf.every((v) => v === 1), true);
+  expectError('R7 array raksasa ditolak', 'int a[200][200];\nvoid setup() {}\nvoid loop() {}', /terlalu besar/, 1);
+  expectError('R7 larik char raksasa ditolak', 'char b[100000];\nvoid setup() {}\nvoid loop() {}', /terlalu besar/, 1);
+  const ram = run('int a[2000];\nvoid setup() {}\nvoid loop() {}', 20);
+  check('R7 Uno: array > 2 KB RAM diperingatkan', ram.warns.some((w) => /RAM Arduino Uno/.test(w)), true);
+  const g = run(
+    `void setup() { Serial.begin(9600); String s = "x"; for (int i = 0; i < 20; i++) s += s; Serial.println(s.length());
+       String c = "y"; for (int i = 0; i < 20; i++) c.concat(c); Serial.println(c.length()); } void loop() {}`,
+    50,
+  );
+  check('R7 String dibatasi 8192 karakter', lines(g), ['8192', '8192']);
+  check('R7 String terlalu panjang diperingatkan sekali', g.warns.filter((w) => /String terlalu panjang/.test(w)).length, 1);
+}
+
+// R8. korsleting saat berjalan (pin OUTPUT vs rel / pin lain)
+{
+  const sim = runCircuit(
+    [{ id: 'uno', type: 'uno' }],
+    [{ a: 'uno.D13', b: 'uno.GND' }, { a: 'uno.D2', b: 'uno.D3' }, { a: 'uno.D7', b: 'uno.5V' }],
+    `void setup() { pinMode(13, OUTPUT); pinMode(2, OUTPUT); pinMode(3, OUTPUT); pinMode(7, INPUT); }
+     void loop() { digitalWrite(13, HIGH); digitalWrite(2, HIGH); delay(100); digitalWrite(13, LOW); digitalWrite(2, LOW); delay(100); }`,
+    450,
+  );
+  const gnd = sim.warns.filter((w) => /Korsleting/.test(w) && /13/.test(w) && /GND/.test(w));
+  check('R8 pin OUTPUT HIGH ke GND diperingatkan (sekali per kejadian)', gnd.length >= 2 && gnd.length <= 3, true);
+  check('R8 dua pin OUTPUT beda level diperingatkan', sim.warns.some((w) => /Korsleting/.test(w) && /D2|2 dan 3/.test(w)), true);
+  check('R8 pin INPUT di 5V tidak diperingatkan', sim.warns.some((w) => /\b7\b/.test(w)), false);
+  const p1 = JSON.stringify(sim.circ.check());
+  const p2 = JSON.stringify(sim.circ.check());
+  check('R8 check() idempoten', p1, p2);
+  check('R8 contention() murni & berulang sama', JSON.stringify(sim.circ.contention()), JSON.stringify(sim.circ.contention()));
+  const before = sim.warns.length;
+  check('R8 checkShorts() tidak mengulang kondisi aktif', (sim.rt.checkShorts(), sim.rt.checkShorts(), sim.warns.length), before);
+}
+
+// R9. konversi String pada parameter & nilai balik fungsi
+{
+  const r = run(
+    `void show(String s) { Serial.println(s); }
+     String f() { return 2.5; }
+     String g(char c) { return c; }
+     void setup() { Serial.begin(9600); show('A'); show(3.14159); show(42); Serial.println(f()); Serial.println(g('Z')); }
+     void loop() {}`,
+    50,
+  );
+  check('R9 String param/return sesuai tipe', lines(r), ['A', '3.14', '42', '2.50', 'Z']);
+  expectError('R9 teks ke parameter int', 'void g(int x) {}\nvoid setup() {\n  g("abc");\n}\nvoid loop() {}', /harus berupa angka/, 3);
+  expectError('R9 fungsi int mengembalikan teks', 'int g() {\n  return "abc";\n}\nvoid setup() {}\nvoid loop() {}', /tidak bisa mengembalikan teks/, 2);
+}
+
+// R10. "teks" + angka = aritmetika pointer → peringatan
+{
+  const r = run('void setup() { Serial.begin(9600); int n = 5; Serial.println("abc" + n); Serial.println(String("abc") + n); } void loop() {}', 20);
+  check('R10 peringatan aritmetika pointer', r.warns.filter((w) => /aritmetika pointer/.test(w) && /baris 1/.test(w)).length, 1);
+  check('R10 perilaku penggabungan tetap', lines(r), ['abc5', 'abc5']);
+  const hits: string[] = [];
+  for (const m of MISSIONS) {
+    const kind: BoardKind = m.parts.some((p) => p.type === 'esp32') ? 'esp32' : 'uno';
+    const rt = new Runtime({ digitalIn: () => 0, analogIn: () => 0, pulse: () => 0, dht: () => null }, () => {}, () => {});
+    rt.reset(kind);
+    const prog = compile(m.code, makeHost(rt));
+    if (prog.warnings.length) hits.push(`${m.id}: ${prog.warnings.join(' | ')}`);
+  }
+  check('R10 semua misi bawaan tanpa peringatan kompilasi', hits, []);
+}
+
+// R11. praprosesor & literal
+{
+  const src = `#define LED 13
+    #if defined(ESP32) && ARDUINO >= 10800
+    #define PAPAN "esp32"
+    #elif defined(__AVR__) || defined(ARDUINO_AVR_UNO)
+    #define PAPAN "uno"
+    #else
+    #define PAPAN "lain"
+    #endif
+    #ifndef LED
+    #error LED harus didefinisikan
+    #endif
+    #ifdef TIDAK_ADA
+    int x = ;  // bagian mati, tidak dikompilasi
+    #if 1
+    #error tidak boleh
+    #endif
+    #endif
+    #if 0
+    #elif (LED * 2 == 26) && !defined(TIDAK_ADA)
+    #define OK 1
+    #endif
+    void setup() { Serial.begin(9600); Serial.println(PAPAN); Serial.println(OK);
+      Serial.println(010); Serial.println('\\101'); Serial.println("\\101\\x42"); char c = '\\x41'; Serial.println(c);
+      Serial.println(ARDUINO); }
+    void loop() {}`;
+  check('R11 Uno: #if/#elif/#ifdef + oktal', lines(run(src, 20)), ['uno', '1', '8', 'A', 'AB', 'A', '10819']);
+  check('R11 ESP32: makro papan', lines(run(src, 20, {}, '', 'esp32')), ['esp32', '1', '8', 'A', 'AB', 'A', '10819']);
+  expectError('R11 #if tanpa #endif', '#ifdef X\nvoid setup() {}\nvoid loop() {}', /#endif/, 1);
+  expectError('R11 #error aktif', '#ifndef ESP32\n#error butuh ESP32\n#endif\nvoid setup() {}\nvoid loop() {}', /butuh ESP32/, 2);
+  expectError('R11 oktal tidak valid', 'void setup() { int x = 09; }\nvoid loop() {}', /oktal/, 1);
+}
+
+// R12. Servo.write(µs), lastIndexOf(.., from), pulseIn(level)
+{
+  const sv = (v: string) => Math.round(run(`#include <Servo.h>\nServo s; void setup() { s.attach(9); s.write(${v}); } void loop() {}`, 20).rt.board.servoUs[9]);
+  check('R12 Servo.write(1500) = µs', sv('1500'), 1500);
+  check('R12 Servo.write(90) = sudut', sv('90'), 1472);
+  check('R12 Servo.write(300) dibatasi 180°', sv('300'), 2400);
+  const r = run(
+    `void setup() { Serial.begin(9600); String s = "banana";
+       Serial.println(s.lastIndexOf('a')); Serial.println(s.lastIndexOf('a', 4)); Serial.println(s.lastIndexOf('a', 2));
+       Serial.println(s.lastIndexOf("an")); Serial.println(s.lastIndexOf("an", 2)); Serial.println(s.lastIndexOf('a', 9));
+       Serial.println(s.indexOf('a', 2)); } void loop() {}`,
+    20,
+  );
+  check('R12 lastIndexOf dengan from', lines(r), ['5', '3', '1', '3', '1', '-1', '3']);
+  const parts = [{ id: 'uno', type: 'uno' }, { id: 'sonar', type: 'ultrasonic', props: { distance: 20 } }];
+  const wires = [
+    { a: 'uno.5V', b: 'sonar.VCC' }, { a: 'uno.GND', b: 'sonar.GND' },
+    { a: 'uno.D9', b: 'sonar.TRIG' }, { a: 'uno.D10', b: 'sonar.ECHO' },
+  ];
+  const sketch = (lvl: string) => `void setup() { Serial.begin(9600); pinMode(9, OUTPUT); pinMode(10, INPUT);
+      digitalWrite(9, HIGH); delayMicroseconds(10); digitalWrite(9, LOW);
+      long d = pulseIn(10, ${lvl}, 30000); Serial.println(d > 0 ? "ada" : "nol"); } void loop() {}`;
+  check('R12 pulseIn(HIGH) mengukur gema', runCircuit(parts, wires, sketch('HIGH'), 100).getOut(), 'ada\n');
+  check('R12 pulseIn(LOW) tidak mengukur pulsa HIGH', runCircuit(parts, wires, sketch('LOW'), 100).getOut(), 'nol\n');
 }
 
 console.log(`\n${pass} lulus, ${fail} gagal`);

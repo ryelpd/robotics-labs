@@ -4,6 +4,7 @@ import type { EmbedUiConfig } from '../embed/protocol';
 import { CATALOG, findPin, isMcu, pinKey, type PartType, type PinDef } from './catalog';
 import { clampToBench, footprint, overlap, type Rect } from './geometry';
 import { MISSIONS, missionById, type Mission } from './missions';
+import { normalizeMission } from './validate';
 
 export interface PartInst {
   id: string;
@@ -179,6 +180,10 @@ interface LabState {
 export const getActiveMission = (s: { missionId: string; customMission: Mission | null }): Mission =>
   s.customMission ?? missionById(s.missionId);
 
+/** kunci penyimpanan kode per misi; misi kustom dipisah agar tidak menimpa misi bawaan ber-id sama */
+const codeKey = (s: { missionId: string; customMission: Mission | null }) =>
+  s.customMission ? `custom:${s.missionId}` : s.missionId;
+
 function buildMissionData(m: Mission) {
   const parts: Record<string, PartInst> = {};
   const order: string[] = [];
@@ -255,13 +260,18 @@ export const useLab = create<LabState>((set, get) => ({
   },
 
   goLanding() {
+    // Di dalam iframe embed tidak ada beranda: pengguna tetap di simulasi yang dimuat host.
+    if (get().embed.active) return;
     set({ running: false, screen: 'landing' });
   },
 
   loadMission(id) {
     const s = get();
-    const codes = { ...s.codes, [s.missionId]: s.code };
-    const m = buildMissionData(missionById(id));
+    const codes = { ...s.codes, [codeKey(s)]: s.code };
+    // id tak dikenal jatuh ke misi pertama — simpan id yang benar-benar dimuat
+    const mission = missionById(id);
+    id = mission.id;
+    const m = buildMissionData(mission);
     set({
       missionId: id,
       customMission: null,
@@ -288,9 +298,11 @@ export const useLab = create<LabState>((set, get) => ({
     });
   },
 
-  loadCustomMission(mission) {
+  loadCustomMission(input) {
+    // lengkapi kolom tampilan & tolak komponen/kabel rusak (melempar Error berisi daftar masalah)
+    const mission = normalizeMission(input);
     const s = get();
-    const codes = { ...s.codes, [s.missionId]: s.code };
+    const codes = { ...s.codes, [codeKey(s)]: s.code };
     const m = buildMissionData(mission);
     set({
       missionId: mission.id,
@@ -304,7 +316,8 @@ export const useLab = create<LabState>((set, get) => ({
       flash: [],
       running: false,
       usb: true,
-      code: codes[mission.id] ?? m.code,
+      // kode dari host selalu dipakai apa adanya (memuat ulang id yang sama = tugas baru)
+      code: m.code,
       codes,
       error: null,
       stale: false,
@@ -454,6 +467,7 @@ export const useLab = create<LabState>((set, get) => ({
   },
   resetCode() {
     const s = get();
+    if (s.embed.active && s.embed.readonly) return;
     set({ code: getActiveMission(s).code, error: null, stale: s.running });
   },
   setError(error) {
@@ -513,6 +527,8 @@ export const useLab = create<LabState>((set, get) => ({
     set({ frameNonce: get().frameNonce + 1, frameKeys: keys });
   },
   setMissionsOpen(missionsOpen) {
+    const { embed } = get();
+    if (missionsOpen && embed.active && embed.hideMissions) return;
     set({ missionsOpen });
   },
 }));

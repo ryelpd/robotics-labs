@@ -8,6 +8,8 @@ export type RT = 'int' | 'float' | 'char' | 'bool' | 'str' | 'obj' | 'arr' | 'vo
 
 export interface Builtin {
   ret: RT | 'same' | 'num';
+  /** tipe C hasil (mis. 'ulong' untuk millis()) bila berbeda dari 'int' biasa */
+  ct?: string;
   fn: (a: any[], it: Interp, n: Node) => any;
   /** bisa memajukan jam jauh (delay, pulseIn…) → jalur generator */
   bl?: boolean;
@@ -15,11 +17,20 @@ export interface Builtin {
 }
 export interface Method {
   ret: RT | 'same';
+  /** tipe C hasil (mis. 'uint' untuk String.length()) */
+  ct?: string;
   fn: (self: any, a: any[], it: Interp, n: Node) => any;
   bl?: boolean;
   /** mengubah String di tempat: hasil ditulis balik ke variabel */
   mut?: boolean;
   argc?: [number, number];
+  /** data anggota (dibaca tanpa kurung, mis. `kartu.uid.size`) */
+  field?: boolean;
+  /** kelas objek hasil (ret 'obj') */
+  cls?: string;
+  /** tipe elemen & dimensi larik hasil (ret 'arr') */
+  st?: string;
+  dims?: number;
 }
 export interface ClassDef {
   header: string;
@@ -32,6 +43,10 @@ export interface Host {
   classes: Record<string, ClassDef>;
   objects: Record<string, { cls: string; inst: any }>;
   warn: (msg: string, key: string) => void;
+  /** jenis papan: 'uno' (int 16-bit, bawaan) atau 'esp32' (int 32-bit) */
+  kind?: string;
+  /** pesan khusus untuk nama yang tidak dikenal (mis. A1 di ESP32) */
+  idHints?: Record<string, string>;
 }
 
 export interface FuncInfo {
@@ -48,6 +63,8 @@ export interface Program {
   inits: Node[];
   nGlobals: number;
   includes: string[];
+  /** peringatan saat kompilasi (dikirim lewat host.warn ketika sketsa mulai berjalan) */
+  warnings: string[];
 }
 
 const ST_RT: Record<string, RT> = {
@@ -57,16 +74,65 @@ const ST_RT: Record<string, RT> = {
 const ST_SIZE: Record<string, number> = {
   bool: 1, char: 1, byte: 1, int: 2, uint: 2, long: 4, ulong: 4, float: 4, String: 6, obj: 2,
 };
+/** sizeof tipe; di ESP32 int/unsigned int 4 byte */
+const stSize = (st: string, wide: boolean): number | undefined =>
+  wide && (st === 'int' || st === 'uint') ? 4 : wide && st === 'obj' ? 4 : ST_SIZE[st];
 
 const STMT_US = 4;
 const LOOP_US = 2;
 const CALL_US = 6;
 
-/** Paksa nilai ke lebar tipe Arduino Uno (int = 16 bit, long = 32 bit). */
-export function coerce(st: string, v: any): any {
+/** batas elemen per array (RAM papan sungguhan jauh lebih kecil) */
+export const MAX_ARRAY_ELEMS = 16384;
+/** batas panjang String agar tab browser tidak kehabisan memori */
+export const MAX_STR_LEN = 8192;
+
+/**
+ * Tipe aritmetika setelah promosi C: i16/u16 (int/unsigned int Uno), i32/u32 (long, atau int di ESP32), f (float).
+ */
+export type AT = 'i16' | 'u16' | 'i32' | 'u32' | 'f';
+const AT_RANK: Record<AT, number> = { i16: 0, u16: 1, i32: 2, u32: 3, f: 4 };
+const AT_CT: Record<AT, string> = { i16: 'int', u16: 'uint', i32: 'long', u32: 'ulong', f: 'float' };
+
+export function atOf(ct: string, wide: boolean): AT {
+  switch (ct) {
+    case 'float': return 'f';
+    case 'uint': return wide ? 'u32' : 'u16';
+    case 'long': return 'i32';
+    case 'ulong': return 'u32';
+    default: return wide ? 'i32' : 'i16'; // bool, char, byte, int → int
+  }
+}
+/** "usual arithmetic conversions": tipe bersama dua operand */
+const commonAt = (a: AT, b: AT): AT => (AT_RANK[a] >= AT_RANK[b] ? a : b);
+/** promosi integer: bool/char/byte → int */
+const promoteCt = (ct: string): string => (ct === 'bool' || ct === 'char' || ct === 'byte' ? 'int' : ct);
+
+/** bungkus nilai ke lebar tipe aritmetika (overflow berputar seperti di mikrokontroler) */
+export function wrapAt(at: AT, v: number): number {
+  switch (at) {
+    case 'i16': return (v << 16) >> 16;
+    case 'u16': return v & 0xffff;
+    case 'i32': return v | 0;
+    case 'u32': return v >>> 0;
+    default: return v;
+  }
+}
+
+/** potong teks larik char di karakter NUL pertama (seperti strlen) */
+export const cstr = (v: string): string => {
+  const i = v.indexOf('\0');
+  return i < 0 ? v : v.slice(0, i);
+};
+
+/**
+ * Paksa nilai ke lebar tipe penyimpanan. Bawaan: Arduino Uno (int = 16 bit, long = 32 bit);
+ * wide = true untuk ESP32 (int = long = 32 bit).
+ */
+export function coerce(st: string, v: any, wide = false): any {
   switch (st) {
-    case 'int': return (v << 16) >> 16;
-    case 'uint': return v & 0xffff;
+    case 'int': return wide ? v | 0 : (v << 16) >> 16;
+    case 'uint': return wide ? v >>> 0 : v & 0xffff;
     case 'byte': return v & 0xff;
     case 'char': return typeof v === 'string' ? v.charCodeAt(0) || 0 : (v << 24) >> 24;
     case 'long': return v | 0;
@@ -99,10 +165,28 @@ const truthy = (v: any): boolean =>
 const argS = (v: any, n: Node, i: number): string => toStr(v, n.args[i]?.ty ?? 'str');
 
 const STR_METHODS: Record<string, Method> = {
-  length: { ret: 'int', fn: (s) => s.length },
+  length: { ret: 'int', ct: 'uint', fn: (s) => s.length },
   charAt: { ret: 'char', fn: (s, a) => s.charCodeAt(a[0]) || 0 },
-  indexOf: { ret: 'int', fn: (s, a, _it, n) => s.indexOf(argS(a[0], n, 0), a[1] || 0) },
-  lastIndexOf: { ret: 'int', fn: (s, a, _it, n) => s.lastIndexOf(argS(a[0], n, 0)) },
+  indexOf: {
+    ret: 'int', argc: [1, 2],
+    fn: (s, a, _it, n) => {
+      // fromIndex bertipe unsigned di Arduino: negatif = sangat besar → tidak ditemukan
+      if (a.length > 1 && (a[1] < 0 || a[1] >= s.length)) return -1;
+      return s.indexOf(argS(a[0], n, 0), a.length > 1 ? a[1] | 0 : 0);
+    },
+  },
+  lastIndexOf: {
+    ret: 'int', argc: [1, 2],
+    fn: (s, a, _it, n) => {
+      const needle = argS(a[0], n, 0);
+      if (!s.length || !needle.length || needle.length > s.length) return -1;
+      if (a.length < 2) return s.lastIndexOf(needle);
+      const from = a[1] < 0 ? Infinity : Math.trunc(a[1]);
+      // lastIndexOf(char, from): from di luar teks → -1; lastIndexOf(String, from): from dibatasi ke akhir teks
+      if (n.args[0]?.ty !== 'str') return from >= s.length ? -1 : s.lastIndexOf(needle, from);
+      return s.lastIndexOf(needle, Math.min(from, s.length - 1));
+    },
+  },
   substring: { ret: 'str', fn: (s, a) => (a[1] === undefined ? s.substring(a[0]) : s.substring(a[0], a[1])) },
   toInt: { ret: 'int', fn: (s) => parseInt(s, 10) || 0 },
   toFloat: { ret: 'float', fn: (s) => parseFloat(s) || 0 },
@@ -117,8 +201,14 @@ const STR_METHODS: Record<string, Method> = {
   trim: { ret: 'void', mut: true, fn: (s) => s.trim() },
   toUpperCase: { ret: 'void', mut: true, fn: (s) => s.toUpperCase() },
   toLowerCase: { ret: 'void', mut: true, fn: (s) => s.toLowerCase() },
-  concat: { ret: 'void', mut: true, fn: (s, a, _it, n) => s + argS(a[0], n, 0) },
-  replace: { ret: 'void', mut: true, fn: (s, a, _it, n) => s.split(argS(a[0], n, 0)).join(argS(a[1], n, 1)) },
+  concat: { ret: 'void', mut: true, fn: (s, a, it, n) => it.capStr(s + argS(a[0], n, 0)) },
+  replace: {
+    ret: 'void', mut: true,
+    fn: (s, a, it, n) => {
+      const find = argS(a[0], n, 0);
+      return find.length ? it.capStr(s.split(find).join(argS(a[1], n, 1))) : s;
+    },
+  },
   remove: {
     ret: 'void', mut: true,
     fn: (s, a) => (a[1] === undefined ? s.substring(0, a[0]) : s.substring(0, a[0]) + s.substring(a[0] + a[1])),
@@ -138,6 +228,8 @@ interface VarInfo {
   cls?: string;
   dims: number;
   isConst: boolean;
+  /** larik char (char buf[N]) disimpan sebagai teks sepanjang kapasitas, diakhiri NUL */
+  carr?: boolean;
 }
 
 const isNum = (t: RT) => t === 'int' || t === 'float' || t === 'char' || t === 'bool';
@@ -151,8 +243,57 @@ class Resolver {
   loops = 0;
   switches = 0;
   staticInits: Node[] = [];
+  warnings: string[] = [];
+  /** ESP32: int 32-bit */
+  wide: boolean;
 
-  constructor(private host: Host) {}
+  constructor(private host: Host) {
+    this.wide = host.kind === 'esp32';
+  }
+
+  warn(msg: string) {
+    if (!this.warnings.includes(msg)) this.warnings.push(msg);
+  }
+
+  /** tipe C statis sebuah ekspresi (bool char byte int uint long ulong float str …) */
+  ctOf(n: Node): string {
+    if (n.ct) return n.ct;
+    switch (n.ty) {
+      case 'float': return 'float';
+      case 'char': return 'char';
+      case 'bool': return 'bool';
+      case 'int': return 'int';
+      default: return n.ty;
+    }
+  }
+  atOfNode(n: Node): AT {
+    return atOf(promoteCt(this.ctOf(n)), this.wide);
+  }
+
+  /** tipe literal bilangan bulat menurut aturan C++ (akhiran U/L, desimal vs heksa/oktal) */
+  litCt(n: Node): string {
+    if (n.ty !== 'int' || typeof n.lit !== 'string') return this.ctOf(n);
+    const t = n.lit.toLowerCase();
+    const suf = /[ul]*$/.exec(t)![0];
+    const u = suf.includes('u');
+    const l = suf.includes('l');
+    const dec = !(t.startsWith('0x') || t.startsWith('0b') || (t.length - suf.length > 1 && t[0] === '0'));
+    const m = Math.abs(n.mag ?? n.v);
+    const intMax = this.wide ? 0x7fffffff : 0x7fff;
+    const uintMax = this.wide ? 0xffffffff : 0xffff;
+    const fits: Record<string, boolean> = {
+      int: m <= intMax, uint: m <= uintMax, long: m <= 0x7fffffff, ulong: true,
+    };
+    const cands = u ? (l ? ['ulong'] : ['uint', 'ulong'])
+      : l ? (dec ? ['long', 'ulong'] : ['long', 'ulong'])
+      : dec ? ['int', 'long', 'ulong'] : ['int', 'uint', 'long', 'ulong'];
+    return cands.find((c) => fits[c])!;
+  }
+
+  /** bungkus ekspresi dengan konversi ke String (sesuai tipenya: char → "A", float → "2.50") */
+  toStringNode(e: Node): Node {
+    return { k: 'cast', type: { base: 'String', isConst: false, isStatic: false }, st: 'String', from: e.ty, ty: 'str', ct: 'str', e, bl: e.bl, line: e.line };
+  }
 
   err(msg: string, line: number): never {
     throw new SketchError(msg, line);
@@ -179,6 +320,7 @@ class Resolver {
       inits: [...ast.decls, ...this.staticInits],
       nGlobals: this.nGlobals,
       includes: ast.includes,
+      warnings: this.warnings,
     };
   }
 
@@ -224,6 +366,7 @@ class Resolver {
       d.init = undefined;
     }
     for (const dim of d.dims) if (dim) this.rx(dim);
+    if (d.cdim) this.rx(d.cdim);
     let bl = d.dims.some((x: Node | null) => x && x.bl);
     if (d.init) {
       this.rinit(d.init);
@@ -241,7 +384,9 @@ class Resolver {
       if (d.ctor.length === 1) d.init = d.ctor[0];
       d.ctor = undefined;
     }
-    const info: VarInfo = { g, idx: g ? this.nGlobals++ : this.nLocals++, st, cls: d.type.cls, dims: d.dims.length, isConst: d.type.isConst };
+    const info: VarInfo = {
+      g, idx: g ? this.nGlobals++ : this.nLocals++, st, cls: d.type.cls, dims: d.dims.length, isConst: d.type.isConst, carr: !!d.carr,
+    };
     scope.set(d.name, info);
     d.g = g;
     d.idx = info.idx;
@@ -330,11 +475,20 @@ class Resolver {
         s.bl = bl;
         break;
       }
-      case 'return':
-        if (!this.inFunc) this.err("'return' hanya boleh di dalam fungsi", s.line);
-        if (s.e) this.rx(s.e);
+      case 'return': {
+        const f = this.inFunc;
+        if (!f) this.err("'return' hanya boleh di dalam fungsi", s.line);
+        if (s.e) {
+          this.rx(s.e);
+          if (f.ret === 'String' && s.e.ty !== 'str' && s.e.ty !== 'void' && s.e.ty !== 'arr' && s.e.ty !== 'obj') {
+            s.e = this.toStringNode(s.e);
+          } else if (f.ret !== 'String' && f.ret !== 'void' && f.ret !== 'obj' && s.e.ty === 'str') {
+            this.err(`Fungsi ${f.name}() bertipe angka, tidak bisa mengembalikan teks (String)`, s.line);
+          }
+        }
         s.bl = !!(s.e && s.e.bl);
         break;
+      }
       case 'break':
         if (!this.loops && !this.switches) this.err("'break' hanya boleh di dalam loop atau switch", s.line);
         s.bl = false;
@@ -348,21 +502,47 @@ class Resolver {
     }
   }
 
-  binInfo(op: string, lt: RT, rt: RT, line: number): Node {
+  /** "teks" + angka: di C++ ini aritmetika pointer, bukan penggabungan teks */
+  ptrArith(l: Node, r: Node, line: number) {
+    const cs = (x: Node) => x.k === 'str' || (x.k === 'id' && x.cz);
+    const p = cs(l) && isNum(r.ty) ? l : cs(r) && isNum(l.ty) ? r : null;
+    if (!p) return;
+    const txt = p.k === 'str' ? (p.v.length > 24 ? p.v.slice(0, 24) + '…' : p.v).replace(/\n/g, '\\n') : p.name;
+    const q = p.k === 'str' ? `"${txt}"` : txt;
+    this.warn(
+      `Peringatan baris ${line}: ${q} + angka di C++ adalah aritmetika pointer, bukan penggabungan String. Gunakan String(${q}) + angka.`,
+    );
+  }
+
+  binInfo(op: string, l: Node, r: Node, line: number): Node {
+    const lt: RT = l.ty;
+    const rt: RT = r.ty;
     switch (op) {
       case '+':
-        if (lt === 'str' || rt === 'str') return { op, m: 's', lt, rt, ty: 'str' };
+        if (lt === 'str' || rt === 'str') {
+          this.ptrArith(l, r, line);
+          return { op, m: 's', lt, rt, ty: 'str', ct: 'str' };
+        }
       // eslint-disable-next-line no-fallthrough
       case '-': case '*': case '/': case '%': {
         if (!isNum(lt) || !isNum(rt)) this.err(`Operator '${op}' tidak bisa dipakai pada nilai bertipe ini`, line);
-        const f = lt === 'float' || rt === 'float';
-        return { op, m: f ? 'f' : 'i', lt, rt, ty: f ? 'float' : 'int' };
+        const at = commonAt(this.atOfNode(l), this.atOfNode(r));
+        return { op, m: at === 'f' ? 'f' : 'i', at, lt, rt, ty: at === 'f' ? 'float' : 'int', ct: AT_CT[at] };
       }
-      case '==': case '!=': case '<': case '>': case '<=': case '>=':
-        return { op, m: 'c', lt, rt, ty: 'bool' };
-      default:
-        if (!isNum(lt) || !isNum(rt)) this.err(`Operator '${op}' hanya untuk bilangan bulat`, line);
-        return { op, m: 'i', lt, rt, ty: 'int' };
+      case '==': case '!=': case '<': case '>': case '<=': case '>=': {
+        const at = isNum(lt) && isNum(rt) ? commonAt(this.atOfNode(l), this.atOfNode(r)) : undefined;
+        return { op, m: 'c', at, lt, rt, ty: 'bool', ct: 'bool' };
+      }
+      case '<<': case '>>': {
+        if (!isNum(lt) || !isNum(rt) || lt === 'float' || rt === 'float') this.err(`Operator '${op}' hanya untuk bilangan bulat`, line);
+        const at = this.atOfNode(l); // hasil geser bertipe operand kiri (setelah promosi)
+        return { op, m: 'i', at, lt, rt, ty: 'int', ct: AT_CT[at] };
+      }
+      default: {
+        if (!isNum(lt) || !isNum(rt) || lt === 'float' || rt === 'float') this.err(`Operator '${op}' hanya untuk bilangan bulat`, line);
+        const at = commonAt(this.atOfNode(l), this.atOfNode(r));
+        return { op, m: 'i', at, lt, rt, ty: 'int', ct: AT_CT[at] };
+      }
     }
   }
 
@@ -390,6 +570,8 @@ class Resolver {
     n.bl = false;
     switch (n.k) {
       case 'num':
+        n.ct = this.litCt(n);
+        if (n.ty === 'int' && n.ct !== 'int') n.v = wrapAt(atOf(n.ct, this.wide), n.v);
         break;
       case 'str':
         n.ty = 'str';
@@ -404,6 +586,8 @@ class Resolver {
           n.dims = v.dims;
           n.isConst = v.isConst;
           n.ty = v.dims > 0 ? 'arr' : ST_RT[v.st];
+          n.ct = v.dims > 0 ? 'arr' : v.st;
+          if (v.carr) n.cz = true;
           break;
         }
         const c = this.host.consts[n.name];
@@ -413,6 +597,8 @@ class Resolver {
         const f = this.funcs.get(n.name);
         if (f) { n.rk = 2; n.cv = f; n.ty = 'fn'; break; }
         if (this.host.fns[n.name]) this.err(`'${n.name}' adalah fungsi — panggil dengan tanda kurung: ${n.name}(...)`, n.line);
+        const hint = this.host.idHints?.[n.name];
+        if (hint) this.err(hint, n.line);
         this.err(`'${n.name}' belum dideklarasikan${this.suggest(n.name)}`, n.line);
         break;
       }
@@ -420,17 +606,26 @@ class Resolver {
         this.rx(n.e);
         if (n.e.ty === 'arr' || n.e.ty === 'void') this.err(`Operator '${n.op}' tidak bisa dipakai pada nilai ini`, n.line);
         n.ty = n.op === '&' ? n.e.ty : n.op === '!' ? 'bool' : n.op === '~' ? 'int' : n.e.ty === 'float' ? 'float' : 'int';
+        if (n.op === '~' && n.e.ty === 'float') this.err("Operator '~' hanya untuk bilangan bulat", n.line);
+        if (n.op === '&') n.ct = this.ctOf(n.e);
+        else if (n.op === '!') n.ct = 'bool';
+        else if (n.ty === 'int' || n.ty === 'float') {
+          n.at = this.atOfNode(n.e);
+          n.ct = AT_CT[n.at as AT];
+        }
         n.bl = n.e.bl;
         break;
       case 'bin': {
         this.rx(n.l);
         this.rx(n.r);
         if (n.l.ty === 'void' || n.r.ty === 'void') this.err('Fungsi void tidak menghasilkan nilai untuk dihitung', n.line);
-        const info = this.binInfo(n.op, n.l.ty, n.r.ty, n.line);
+        const info = this.binInfo(n.op, n.l, n.r, n.line);
         n.m = info.m;
+        n.at = info.at;
         n.lt = info.lt;
         n.rt = info.rt;
         n.ty = info.ty;
+        n.ct = info.ct;
         n.bl = n.l.bl || n.r.bl;
         break;
       }
@@ -448,9 +643,12 @@ class Resolver {
         if (n.v.ty === 'void') this.err('Fungsi void tidak menghasilkan nilai untuk disimpan', n.line);
         n.ty = n.t.ty;
         n.st = n.t.st;
+        n.ct = this.ctOf(n.t);
+        // target larik char: simpan teks dengan kapasitas tetap
+        if (n.t.k === 'id' && n.t.cz) n.carr = true;
         let vt: RT = n.v.ty;
         if (n.op !== '=') {
-          n.bin = this.binInfo(n.op.slice(0, -1), n.t.ty, n.v.ty, n.line);
+          n.bin = this.binInfo(n.op.slice(0, -1), n.t, n.v, n.line);
           vt = n.bin.ty;
         }
         if (n.st === 'String' && vt !== 'str') n.sconv = vt;
@@ -464,6 +662,7 @@ class Resolver {
         if (!isNum(n.t.ty)) this.err(`'${n.op}' hanya untuk variabel angka`, n.line);
         n.ty = n.t.ty;
         n.st = n.t.st;
+        n.ct = this.ctOf(n.t);
         n.bl = n.t.bl;
         break;
       case 'cond':
@@ -473,6 +672,8 @@ class Resolver {
         n.ty = n.a.ty === n.b.ty ? n.a.ty
           : n.a.ty === 'str' || n.b.ty === 'str' ? 'str'
           : n.a.ty === 'float' || n.b.ty === 'float' ? 'float' : 'int';
+        if (n.a.ty !== n.b.ty && isNum(n.a.ty) && isNum(n.b.ty)) n.ct = AT_CT[commonAt(this.atOfNode(n.a), this.atOfNode(n.b))];
+        else if (n.a.ty === n.b.ty && isNum(n.a.ty)) n.ct = this.ctOf(n.a) === this.ctOf(n.b) ? this.ctOf(n.a) : AT_CT[commonAt(this.atOfNode(n.a), this.atOfNode(n.b))];
         n.bl = n.c.bl || n.a.bl || n.b.bl;
         break;
       case 'call': {
@@ -484,8 +685,20 @@ class Resolver {
             this.err(`Fungsi ${n.name}() butuh ${f.params.length} argumen, tetapi diberi ${n.args.length}`, n.line);
           }
           for (let i = n.args.length; i < f.params.length; i++) n.args.push(f.params[i].def);
+          for (let i = 0; i < n.args.length; i++) {
+            const p = f.params[i];
+            const a = n.args[i];
+            if (p.dims > 0 || p.st === 'obj' || a.ty === 'arr' || a.ty === 'obj') continue;
+            if (a.ty === 'void') this.err(`Fungsi void tidak menghasilkan nilai untuk argumen ke-${i + 1} ${n.name}()`, n.line);
+            if (p.st === 'String') {
+              if (a.ty !== 'str') n.args[i] = this.toStringNode(a);
+            } else if (a.ty === 'str') {
+              this.err(`Argumen ke-${i + 1} untuk ${n.name}() harus berupa angka (${p.st}), tetapi diberi teks (String)`, n.line);
+            }
+          }
           n.fn = f;
           n.ty = ST_RT[f.ret];
+          n.ct = f.ret;
           n.bl = true;
           break;
         }
@@ -500,6 +713,10 @@ class Resolver {
           : b.ret === 'num' ? (n.args.some((a: Node) => a.ty === 'float') ? 'float' : 'int')
           : b.ret;
         if (n.ty === 'char' || n.ty === 'bool') n.ty = b.ret === 'same' || b.ret === 'num' ? 'int' : n.ty;
+        if (b.ct) n.ct = b.ct;
+        else if ((b.ret === 'same' || b.ret === 'num') && n.args.length && n.args.every((a: Node) => isNum(a.ty))) {
+          n.ct = AT_CT[n.args.map((a: Node) => this.atOfNode(a)).reduce(commonAt)];
+        }
         n.bl = bl || !!b.bl;
         break;
       }
@@ -518,21 +735,38 @@ class Resolver {
           }
         } else if (n.obj.ty === 'obj') {
           m = this.host.classes[n.obj.cls]?.methods[n.name];
-          if (!m) this.err(`${n.obj.cls} tidak punya fungsi .${n.name}()${this.suggestMethod(n.obj.cls, n.name)}`, n.line);
+          if (!m) {
+            const what = n.field ? `data .${n.name}` : `fungsi .${n.name}()`;
+            this.err(`${n.obj.cls} tidak punya ${what}${this.suggestMethod(n.obj.cls, n.name)}`, n.line);
+          }
         } else {
-          this.err(`.${n.name}() tidak bisa dipakai pada nilai ini`, n.line);
+          this.err(`.${n.name}${n.field ? '' : '()'} tidak bisa dipakai pada nilai ini`, n.line);
         }
+        if (n.field && !m.field) this.err(`'.${n.name}' harus dipanggil dengan tanda kurung: .${n.name}()`, n.line);
+        if (!n.field && m.field) this.err(`'.${n.name}' adalah data, bukan fungsi — tulis tanpa tanda kurung`, n.line);
         if (m.argc && (n.args.length < m.argc[0] || n.args.length > m.argc[1])) {
           this.err(`.${n.name}() diberi ${n.args.length} argumen — jumlahnya tidak sesuai`, n.line);
         }
         n.m = m;
         n.ty = m.ret === 'same' ? n.args[0]?.ty ?? 'int' : m.ret;
+        if (m.ct) n.ct = m.ct;
+        if (m.ret === 'obj' && m.cls) n.cls = m.cls;
+        if (m.ret === 'arr') {
+          n.st = m.st ?? 'byte';
+          n.dims = m.dims ?? 1;
+        }
+        if (n.wb && n.obj.cz) n.carr = true;
         n.bl = bl || !!m.bl;
         break;
       }
       case 'index':
         this.rx(n.obj);
         this.rx(n.idx);
+        // larik char: indeks bekerja pada seluruh kapasitas (termasuk NUL)
+        if (n.obj.k === 'id' && n.obj.cz) {
+          n.obj.cz = false;
+          n.carr = true;
+        }
         if (n.obj.ty === 'arr') {
           n.st = n.obj.st;
           n.cls = n.obj.cls;
@@ -544,6 +778,7 @@ class Resolver {
           n.dims = 0;
           n.sidx = true;
         } else this.err('Tanda [ ] hanya untuk array atau String', n.line);
+        n.ct = n.dims > 0 ? 'arr' : n.st;
         if (!isNum(n.idx.ty)) this.err('Indeks array harus berupa angka', n.line);
         n.bl = n.obj.bl || n.idx.bl;
         break;
@@ -552,21 +787,28 @@ class Resolver {
         n.st = n.type.base;
         n.from = n.e.ty;
         n.ty = ST_RT[n.st] ?? 'int';
+        n.ct = n.st === 'String' ? 'str' : n.st;
         n.bl = n.e.bl;
         break;
       case 'sizeof':
         if (n.type) {
           n.k = 'num';
-          n.v = ST_SIZE[n.type.base] ?? 2;
+          n.v = stSize(n.type.base, this.wide) ?? 2;
           n.ty = 'int';
         } else {
           this.rx(n.e);
+          if (n.e.k === 'id' && n.e.cz) {
+            n.e.cz = false;
+            n.carr = true;
+          }
           n.ty = 'int';
         }
+        n.ct = 'uint'; // size_t
         break;
       case 'comma':
         for (const x of n.list) { this.rx(x); n.bl = n.bl || x.bl; }
         n.ty = n.list[n.list.length - 1].ty;
+        n.ct = this.ctOf(n.list[n.list.length - 1]);
         break;
       default:
         this.err('Ekspresi ini tidak didukung', n.line);
@@ -583,7 +825,7 @@ class Resolver {
 export function compile(src: string, host: Host): Program {
   const classes: Record<string, string> = {};
   for (const [name, c] of Object.entries(host.classes)) if (c.header) classes[name] = c.header;
-  const ast = parse(src, classes);
+  const ast = parse(src, classes, host.kind);
   return new Resolver(host).run(ast);
 }
 
@@ -603,16 +845,30 @@ export class Interp {
   frame: any[] = [];
   ret: any = 0;
   depth = 0;
+  /** ESP32: int 32-bit; Uno: int 16-bit */
+  wide: boolean;
 
   constructor(public prog: Program, public host: Host) {
     this.globals = new Array(prog.nGlobals).fill(0);
+    this.wide = host.kind === 'esp32';
   }
 
   rte(msg: string): SketchError {
     return new SketchError(msg, this.line);
   }
 
+  /** batasi panjang String (memori papan terbatas); peringatan sekali */
+  capStr(s: string): string {
+    if (s.length <= MAX_STR_LEN) return s;
+    this.host.warn(
+      `Baris ${this.line}: String terlalu panjang (lebih dari ${MAX_STR_LEN} karakter) — teks dipotong. Di papan asli memori akan habis.`,
+      'strcap',
+    );
+    return s.slice(0, MAX_STR_LEN);
+  }
+
   *main(): G<void> {
+    for (const w of this.prog.warnings ?? []) this.host.warn(w, 'compile:' + w);
     for (const s of this.prog.inits) {
       if (s.bl) yield* this.execG(s);
       else this.execS(s);
@@ -629,28 +885,50 @@ export class Interp {
 
   // ----- operator -----
   binop(n: Node, a: any, b: any): any {
+    if (n.m === 's') {
+      if (n.op === '+') return this.capStr(toStr(a, n.lt) + toStr(b, n.rt));
+    }
+    const at: AT | undefined = n.at;
+    // "usual arithmetic conversions": kedua operand diubah ke tipe bersama
+    if (at && at !== 'f') {
+      a = wrapAt(at, a);
+      if (n.op !== '<<' && n.op !== '>>') b = wrapAt(at, b);
+      else b = Math.trunc(b);
+    }
     switch (n.op) {
-      case '+': return n.m === 's' ? toStr(a, n.lt) + toStr(b, n.rt) : a + b;
-      case '-': return a - b;
-      case '*': return a * b;
+      case '+': return at ? wrapAt(at, a + b) : a + b;
+      case '-': return at ? wrapAt(at, a - b) : a - b;
+      case '*':
+        if (at === 'i32' || at === 'u32') return wrapAt(at, Math.imul(a, b));
+        return at ? wrapAt(at, a * b) : a * b;
       case '/':
         if (n.m === 'f') return a / b;
         if (b === 0) { this.host.warn(`Baris ${this.line}: pembagian dengan nol (hasil dianggap 0)`, 'div0'); return 0; }
-        return Math.trunc(a / b);
+        return at ? wrapAt(at, Math.trunc(a / b)) : Math.trunc(a / b);
       case '%':
-        if (b === 0) { this.host.warn(`Baris ${this.line}: sisa bagi dengan nol (hasil dianggap 0)`, 'mod0'); return 0; }
-        return a % b;
+        if (b === 0 && n.m !== 'f') { this.host.warn(`Baris ${this.line}: sisa bagi dengan nol (hasil dianggap 0)`, 'mod0'); return 0; }
+        return at && at !== 'f' ? wrapAt(at, a % b) : a % b;
       case '==': return a === b ? 1 : 0;
       case '!=': return a !== b ? 1 : 0;
       case '<': return a < b ? 1 : 0;
       case '>': return a > b ? 1 : 0;
       case '<=': return a <= b ? 1 : 0;
       case '>=': return a >= b ? 1 : 0;
-      case '&': return a & b;
-      case '|': return a | b;
-      case '^': return a ^ b;
-      case '<<': return a << b;
-      case '>>': return a >> b;
+      case '&': return at ? wrapAt(at, a & b) : a & b;
+      case '|': return at ? wrapAt(at, a | b) : a | b;
+      case '^': return at ? wrapAt(at, a ^ b) : a ^ b;
+      case '<<': {
+        const bits = at === 'i16' || at === 'u16' ? 16 : 32;
+        if (b < 0 || b >= bits) return 0;
+        return at ? wrapAt(at, a << b) : a << b;
+      }
+      case '>>': {
+        const bits = at === 'i16' || at === 'u16' ? 16 : 32;
+        const uns = at === 'u16' || at === 'u32';
+        if (b < 0 || b >= bits) return uns || a >= 0 ? 0 : -1;
+        if (at === 'u32') return a >>> b; // geser logis untuk unsigned
+        return a >> b;
+      }
     }
     throw this.rte(`Operator '${n.op}' tidak didukung`);
   }
@@ -658,17 +936,17 @@ export class Interp {
   unop(n: Node, v: any): any {
     switch (n.op) {
       case '&': return v;
-      case '-': return -v;
+      case '-': return n.at && n.at !== 'f' ? wrapAt(n.at, -v) : -v;
       case '+': return +v;
       case '!': return truthy(v) ? 0 : 1;
-      default: return ~v;
+      default: return n.at && n.at !== 'f' ? wrapAt(n.at, ~v) : ~v;
     }
   }
 
   cast(n: Node, v: any): any {
     if (n.st === 'String') return toStr(v, n.from);
-    if (n.from === 'str') return coerce(n.st, parseFloat(v) || 0);
-    return coerce(n.st, v);
+    if (n.from === 'str') return coerce(n.st, parseFloat(v) || 0, this.wide);
+    return coerce(n.st, v, this.wide);
   }
 
   bounds(arr: any, idx: number) {
@@ -678,11 +956,31 @@ export class Interp {
     }
   }
 
+  /** larik char: indeks harus di dalam kapasitas */
+  cbounds(s: string, idx: number) {
+    if (!(idx >= 0 && idx < s.length)) {
+      throw this.rte(`Indeks array di luar batas: indeks ${idx}, padahal ukuran larik char ${s.length} (indeks 0–${s.length - 1})`);
+    }
+  }
+
+  /** tulis teks ke larik char berkapasitas tetap (sisa diisi NUL, selalu ada ruang untuk NUL penutup) */
+  fitCarr(v: string, cap: number): string {
+    const s = v.length >= cap ? v.slice(0, Math.max(0, cap - 1)) : v;
+    return s + '\0'.repeat(cap - s.length);
+  }
+
   loadIndex(n: Node, arr: any, idx: number): any {
     idx = idx | 0;
-    if (n.sidx) return idx >= 0 && idx < arr.length ? arr.charCodeAt(idx) : 0;
+    if (n.sidx) {
+      if (n.carr) this.cbounds(arr, idx);
+      return idx >= 0 && idx < arr.length ? arr.charCodeAt(idx) : 0;
+    }
     this.bounds(arr, idx);
     return arr[idx];
+  }
+
+  getVar(t: Node): any {
+    return t.rk === 0 ? this.frame[t.idx] : this.globals[t.idx];
   }
 
   setVar(t: Node, v: any) {
@@ -694,15 +992,23 @@ export class Interp {
   store(n: Node, arr: any, idx: number, v: any): any {
     const t = n.t;
     if (t.k === 'id') {
-      if (n.bin) v = this.binop(n.bin, t.rk === 0 ? this.frame[t.idx] : this.globals[t.idx], v);
-      v = n.sconv ? toStr(v, n.sconv) : coerce(n.st, v);
+      if (n.carr) {
+        const cur: string = this.getVar(t);
+        if (n.bin) v = this.binop(n.bin, cstr(cur), v);
+        v = n.sconv ? toStr(v, n.sconv) : String(v);
+        this.setVar(t, this.fitCarr(v, cur.length));
+        return cstr(this.getVar(t));
+      }
+      if (n.bin) v = this.binop(n.bin, this.getVar(t), v);
+      v = n.sconv ? toStr(v, n.sconv) : coerce(n.st, v, this.wide);
       this.setVar(t, v);
       return v;
     }
     idx = idx | 0;
     if (t.sidx) {
       const s: string = arr;
-      if (idx < 0 || idx >= s.length) return 0;
+      if (t.carr) this.cbounds(s, idx);
+      else if (idx < 0 || idx >= s.length) return 0;
       if (n.bin) v = this.binop(n.bin, s.charCodeAt(idx), v);
       v = coerce('char', v) & 0xff;
       this.setVar(t.obj, s.substring(0, idx) + String.fromCharCode(v) + s.substring(idx + 1));
@@ -710,7 +1016,7 @@ export class Interp {
     }
     this.bounds(arr, idx);
     if (n.bin) v = this.binop(n.bin, arr[idx], v);
-    v = n.sconv ? toStr(v, n.sconv) : coerce(n.st, v);
+    v = n.sconv ? toStr(v, n.sconv) : coerce(n.st, v, this.wide);
     arr[idx] = v;
     return v;
   }
@@ -719,36 +1025,47 @@ export class Interp {
     const t = n.t;
     const d = n.op === '++' ? 1 : -1;
     if (t.k === 'id') {
-      const old = t.rk === 0 ? this.frame[t.idx] : this.globals[t.idx];
-      const nv = coerce(n.st, old + d);
+      const old = this.getVar(t);
+      const nv = coerce(n.st, old + d, this.wide);
       this.setVar(t, nv);
       return n.prefix ? nv : old;
     }
     idx = idx | 0;
-    if (t.sidx) throw this.rte('++/-- pada karakter String tidak didukung');
+    if (t.sidx) {
+      if (!t.carr) throw this.rte('++/-- pada karakter String tidak didukung');
+      const s: string = arr;
+      this.cbounds(s, idx);
+      const old = s.charCodeAt(idx);
+      const nv = coerce('char', old + d) & 0xff;
+      this.setVar(t.obj, s.substring(0, idx) + String.fromCharCode(nv) + s.substring(idx + 1));
+      return n.prefix ? coerce('char', nv) : coerce('char', old);
+    }
     this.bounds(arr, idx);
     const old = arr[idx];
-    const nv = coerce(n.st, old + d);
+    const nv = coerce(n.st, old + d, this.wide);
     arr[idx] = nv;
     return n.prefix ? nv : old;
   }
 
   sizeOf(n: Node): number {
     const v = this.ev(n.e);
-    const unit = ST_SIZE[n.e.st] ?? (n.e.ty === 'float' ? 4 : 2);
+    const unit = stSize(n.e.st, this.wide) ?? (n.e.ty === 'float' ? 4 : this.wide ? 4 : 2);
     if (Array.isArray(v)) {
       let count = 1;
       let a: any = v;
       while (Array.isArray(a)) { count *= a.length; a = a[0]; }
       return count * unit;
     }
-    if (typeof v === 'string') return v.length + 1;
+    if (typeof v === 'string') return n.carr ? v.length : v.length + 1;
     return unit;
   }
 
   callMethod(n: Node, self: any, args: any[]): any {
     const r = n.m.fn(self, args, this, n);
-    if (n.wb) { this.setVar(n.obj, r); return undefined; }
+    if (n.wb) {
+      this.setVar(n.obj, n.carr ? this.fitCarr(r, (this.getVar(n.obj) as string).length) : r);
+      return undefined;
+    }
     return r;
   }
 
@@ -758,8 +1075,10 @@ export class Interp {
       case 'num':
       case 'str':
         return n.v;
-      case 'id':
-        return n.rk === 0 ? this.frame[n.idx] : n.rk === 1 ? this.globals[n.idx] : n.cv;
+      case 'id': {
+        const v = n.rk === 0 ? this.frame[n.idx] : n.rk === 1 ? this.globals[n.idx] : n.cv;
+        return n.cz ? cstr(v) : v;
+      }
       case 'bin':
         return this.binop(n, this.ev(n.l), this.ev(n.r));
       case 'and':
@@ -901,7 +1220,7 @@ export class Interp {
   makeArray(sizes: (number | null)[], level: number, d: Node, init: any[] | undefined): any[] {
     let n = sizes[level];
     if (n == null) n = init ? init.length : 0;
-    if (!(n >= 0) || n > 4096) throw this.rte(`Ukuran array '${d.name}' tidak valid (${n})`);
+    if (!(n >= 0) || n > MAX_ARRAY_ELEMS) throw this.rte(`Ukuran array '${d.name}' tidak valid (${n})`);
     if (init && init.length > n) throw this.rte(`Array '${d.name}' berukuran ${n} tetapi diisi ${init.length} nilai`);
     const a = new Array(n);
     const last = level === sizes.length - 1;
@@ -910,22 +1229,56 @@ export class Interp {
       if (!last) a[i] = this.makeArray(sizes, level + 1, d, Array.isArray(iv) ? iv : undefined);
       else if (d.st === 'obj') a[i] = this.host.classes[d.cls].make([], this);
       else if (d.st === 'String') a[i] = iv === undefined ? '' : String(iv);
-      else a[i] = coerce(d.st, iv ?? 0);
+      else a[i] = coerce(d.st, iv ?? 0, this.wide);
     }
     return a;
+  }
+
+  /** batas jumlah elemen (seperti RAM papan) — cegah tab membeku karena array raksasa */
+  checkAlloc(d: Node, total: number, unit: number) {
+    if (!(total <= MAX_ARRAY_ELEMS)) {
+      throw this.rte(
+        `Array '${d.name}' terlalu besar (${total} elemen) — simulator membatasi ${MAX_ARRAY_ELEMS} elemen per array. RAM Arduino Uno hanya 2 KB (2048 byte).`,
+      );
+    }
+    const bytes = total * unit;
+    if (!this.wide && bytes > 2048) {
+      this.host.warn(
+        `Baris ${this.line}: array '${d.name}' memakai ${bytes} byte — lebih besar dari RAM Arduino Uno (2048 byte). Di papan asli sketsa ini akan macet/reset.`,
+        'ram:' + d.name,
+      );
+    }
   }
 
   storeDecl(d: Node, dims: (number | null)[] | null, init: any, ctor: any[] | undefined) {
     let val: any;
     if (dims) {
       if (dims[0] == null && !Array.isArray(init)) throw this.rte(`Ukuran array '${d.name}' belum ditentukan`);
+      let total = 1;
+      for (let i = 0; i < dims.length; i++) {
+        const k = dims[i] ?? (i === 0 && Array.isArray(init) ? init.length : 1);
+        if (!(k >= 0)) throw this.rte(`Ukuran array '${d.name}' tidak valid (${k})`);
+        total *= k;
+      }
+      this.checkAlloc(d, total, d.st === 'String' ? 6 : stSize(d.st, this.wide) ?? 2);
       val = this.makeArray(dims, 0, d, Array.isArray(init) ? init : undefined);
+    } else if (d.carr) {
+      // char buf[N]: teks sepanjang kapasitas, sisa diisi NUL
+      const txt = init === undefined ? '' : String(init);
+      const cap = d.cdim ? this.ev(d.cdim) | 0 : init === undefined ? -1 : txt.length + 1;
+      if (cap < 0) throw this.rte(`Ukuran array '${d.name}' belum ditentukan`);
+      if (cap === 0 && !d.cdim) throw this.rte(`Ukuran array '${d.name}' tidak valid (0)`);
+      this.checkAlloc(d, cap, 1);
+      if (txt.length + 1 > cap) {
+        throw this.rte(`Teks "${txt.length > 20 ? txt.slice(0, 20) + '…' : txt}" butuh ${txt.length + 1} karakter (termasuk NUL penutup), tetapi '${d.name}' hanya berukuran ${cap}`);
+      }
+      val = txt + '\0'.repeat(cap - txt.length);
     } else if (d.st === 'obj') {
       val = this.host.classes[d.cls].make(ctor ?? [], this);
     } else if (d.st === 'String') {
       val = init === undefined ? '' : d.sconv ? toStr(init, d.sconv) : init;
     } else {
-      val = init === undefined ? 0 : coerce(d.st, init);
+      val = init === undefined ? 0 : coerce(d.st, init, this.wide);
     }
     if (d.g) this.globals[d.idx] = val;
     else this.frame[d.idx] = val;
@@ -1112,7 +1465,7 @@ export class Interp {
       const v = args[i];
       fr[i] = p.dims > 0 || p.st === 'obj' ? v
         : p.st === 'String' ? (typeof v === 'string' ? v : String(v))
-        : coerce(p.st, v);
+        : coerce(p.st, v, this.wide);
     }
     this.frame = fr;
     this.ret = f.ret === 'String' ? '' : 0;
@@ -1129,6 +1482,6 @@ export class Interp {
     if (this.clock >= this.deadline || --this.budget < 0) yield;
     if (f.ret === 'void') return undefined;
     if (f.ret === 'String') return typeof r === 'string' ? r : String(r);
-    return coerce(f.ret, r);
+    return coerce(f.ret, r, this.wide);
   }
 }

@@ -1,6 +1,6 @@
 // Model listrik sederhana: kabel membentuk "net"; tiap komponen punya perilaku modul.
 import { CATALOG, pinKey, type PartDef, type PartType, type PinDef } from '../lab/catalog';
-import { Board, INPUT_PULLUP, MAX_PINS, OUTPUT, type IO } from './arduino';
+import { Board, INPUT_PULLUP, MAX_PINS, OUTPUT, pinName, type IO } from './arduino';
 
 export interface PartLike {
   id: string;
@@ -348,6 +348,7 @@ const BEHAVIOR: Partial<Record<PartType, Behavior>> = {
       const us = p >= 0 ? x.c.board.servoUs[p] : 0;
       if (us <= 0) return;
       const target = clamp(((us - 544) / 1856) * 180, 0, 180);
+      o.target = target;
       const max = 520 * dt; // SG90 ≈ 0,11 detik per 60°
       const d = target - o.angle;
       o.angle += clamp(d, -max, max);
@@ -553,6 +554,114 @@ const BEHAVIOR: Partial<Record<PartType, Behavior>> = {
       return miss.length ? [`pin ${miss.join(', ')} belum tersambung`] : [];
     },
   },
+  mq2: {
+    outV(pin, x) {
+      const vcc = x.v('VCC');
+      if (vcc === null || vcc < 4 || !x.ground('GND')) return pin === 'DO' || pin === 'AO' ? (x.ground('GND') ? 0 : null) : null;
+      const ppm = x.c.gasPpm(x.id);
+      if (pin === 'AO') {
+        // elemen SnO2 dingin membaca terlalu tinggi selama pemanasan awal (±20 dtk di sensor asli)
+        const warm = x.c.warmBias(x.id);
+        const k = 0.1 + (0.85 * (Math.log10(Math.max(100, ppm)) - 2)) / 2;
+        return vcc * clamp01(k + 0.3 * warm);
+      }
+      if (pin === 'DO') return ppm >= (Number(x.props.threshold) || 1000) ? 0 : vcc;
+      return null;
+    },
+    update(x, _dt, o) {
+      const vcc = x.v('VCC');
+      const on = x.c.powered && vcc !== null && vcc >= 4 && x.ground('GND');
+      o.on = on ? 1 : 0;
+      o.ppm = Math.round(x.c.gasPpm(x.id));
+      o.alarm = on && o.ppm >= (Number(x.props.threshold) || 1000) ? 1 : 0;
+    },
+    check(x) {
+      const out: string[] = [];
+      const miss = needs(x, ['VCC', 'GND']);
+      if (miss.length) out.push(`pin ${miss.join(', ')} belum tersambung`);
+      if (!x.wired('AO') && !x.wired('DO')) out.push('sambungkan AO (analog) atau DO (digital) ke papan');
+      if (x.wired('VCC') && !x.net('VCC').v5 && !x.net('VCC').batP) out.push('VCC harus 5 V — pemanas sensor tidak cukup panas di 3,3 V');
+      return out;
+    },
+  },
+  rain: {
+    outV(pin, x) {
+      const vcc = x.v('VCC');
+      if (vcc === null || vcc < 3 || !x.ground('GND')) return x.ground('GND') && (pin === 'AO' || pin === 'DO') ? 0 : null;
+      const wet = clamp(Number(x.props.wet) || 0, 0, 100);
+      if (pin === 'AO') return vcc * clamp01(0.95 - 0.85 * (wet / 100));
+      if (pin === 'DO') return wet >= 30 ? 0 : vcc;
+      return null;
+    },
+    update(x, _dt, o) {
+      const vcc = x.v('VCC');
+      const on = x.c.powered && vcc !== null && vcc >= 3 && x.ground('GND');
+      o.on = on ? 1 : 0;
+      o.wet = clamp(Number(x.props.wet) || 0, 0, 100);
+      o.alarm = on && o.wet >= 30 ? 1 : 0;
+    },
+    check(x) {
+      const out: string[] = [];
+      const miss = needs(x, ['VCC', 'GND']);
+      if (miss.length) out.push(`pin ${miss.join(', ')} belum tersambung`);
+      if (!x.wired('AO') && !x.wired('DO')) out.push('sambungkan AO (analog) atau DO (digital) ke papan');
+      return out;
+    },
+  },
+  rfid: {
+    update(x, _dt, o) {
+      const vcc = x.v('3V3');
+      const on = x.c.powered && vcc !== null && vcc >= 3 && x.ground('GND');
+      o.on = on ? 1 : 0;
+      o.card = on ? String(x.props.card ?? '') : '';
+    },
+    check(x) {
+      const out: string[] = [];
+      const miss = needs(x, ['3V3', 'GND', 'SDA', 'SCK', 'MOSI', 'MISO', 'RST']);
+      if (miss.length) out.push(`pin ${miss.join(', ')} belum tersambung`);
+      const n = x.net('3V3');
+      if (x.wired('3V3') && (n.v5 || n.batP)) out.push('3.3V tersambung ke 5 V — RC522 bekerja di 3,3 V dan bisa rusak. Pakai pin 3.3V papan');
+      const spi = x.c.board.kind === 'esp32' ? { SCK: 18, MOSI: 23, MISO: 19 } : { SCK: 13, MOSI: 11, MISO: 12 };
+      for (const [pin, gp] of Object.entries(spi)) {
+        if (x.wired(pin) && !x.net(pin).uno.includes(gp)) {
+          out.push(`${pin} harus ke pin SPI ${(x.c.board.kind === "esp32" ? pinName(gp, "esp32") : "D" + pinName(gp))} papan`);
+        }
+      }
+      return out;
+    },
+  },
+  hx711: {
+    update(x, _dt, o) {
+      const vcc = x.v('VCC');
+      o.on = x.c.powered && vcc !== null && vcc >= 2.7 && x.ground('GND') ? 1 : 0;
+      o.grams = Math.round(x.c.massGrams(x.id) * 10) / 10;
+    },
+    check(x) {
+      const miss = needs(x, ['VCC', 'GND', 'DT', 'SCK']);
+      return miss.length ? [`pin ${miss.join(', ')} belum tersambung`] : [];
+    },
+  },
+  stepper: {
+    update(x, dt, o) {
+      const st = x.c.stepperState(x.id);
+      const vcc = x.v('VCC');
+      o.on = x.c.powered && vcc !== null && vcc >= 4 && x.ground('GND') ? 1 : 0;
+      // tampilan poros mengejar posisi langkah dengan kecepatan putar yang diatur sketsa
+      const target = (st.pos / 2048) * 360;
+      if (o.angle === undefined) o.angle = target;
+      const max = Math.max(30, st.rpm * 6) * dt;
+      o.angle += clamp(target - o.angle, -max, max);
+      o.steps = st.pos;
+      o.coils = o.on ? st.coils : 0;
+    },
+    check(x) {
+      const out: string[] = [];
+      const miss = needs(x, ['IN1', 'IN2', 'IN3', 'IN4', 'VCC', 'GND']);
+      if (miss.length) out.push(`pin ${miss.join(', ')} belum tersambung`);
+      if (x.wired('VCC') && !x.net('VCC').v5 && !x.net('VCC').batP) out.push('+5V harus ke 5 V atau baterai — motor tidak kuat di 3,3 V');
+      return out;
+    },
+  },
   pump: {
     update(x, _dt, o) {
       const vp = x.v('P');
@@ -642,6 +751,11 @@ export class Circuit implements IO {
   private hyst = new Uint8Array(MAX_PINS);
   private noise = new Float32Array(MAX_PINS).fill(420);
   private soilState = new Map<string, { val: number; lastProp: number }>();
+  /** besaran fisik turunan per komponen (jarak air tandon, suhu, gas, massa) */
+  private phys = new Map<string, { val: number; lastProp: number }>();
+  /** detik sejak elemen pemanas MQ-2 menyala */
+  private warmT = new Map<string, number>();
+  private steppers = new Map<string, { pos: number; coils: number; rpm: number; phase: number }>();
 
   constructor(
     public board: Board,
@@ -666,7 +780,145 @@ export class Circuit implements IO {
     for (const p of parts) this.ctx.set(p.id, new Ctx(this, p.id, p.type));
     const ids = new Set(parts.map((p) => p.id));
     for (const id of this.soilState.keys()) if (!ids.has(id)) this.soilState.delete(id);
+    for (const k of this.phys.keys()) if (!ids.has(k.slice(0, k.lastIndexOf(':')))) this.phys.delete(k);
+    for (const id of this.warmT.keys()) if (!ids.has(id)) this.warmT.delete(id);
+    for (const id of this.steppers.keys()) if (!ids.has(id)) this.steppers.delete(id);
   }
+
+  /** nilai fisik `key` milik komponen `id`; kembali ke prop bila pengguna mengubah prop */
+  physVal(id: string, key: string, propVal: number): number {
+    const k = `${id}:${key}`;
+    let s = this.phys.get(k);
+    if (!s || propVal !== s.lastProp) {
+      s = { val: propVal, lastProp: propVal };
+      this.phys.set(k, s);
+    }
+    return s.val;
+  }
+
+  private physSet(id: string, key: string, propVal: number, val: number) {
+    const k = `${id}:${key}`;
+    const s = this.phys.get(k);
+    if (s) s.val = val;
+    else this.phys.set(k, { val, lastProp: propVal });
+  }
+
+  /** jarak HC-SR04 (cm); untuk tandon berubah oleh pompa */
+  distanceCm(id: string): number {
+    const p = this.getProps(id);
+    const prop = clamp(+p.distance || 0, 2, 400);
+    return p.tank ? this.physVal(id, 'dist', prop) : prop;
+  }
+
+  /** suhu DHT (°C); untuk mode termal berubah oleh pemanas/kipas */
+  tempC(id: string): number {
+    const p = this.getProps(id);
+    const prop = +p.temp || 0;
+    return p.thermal ? this.physVal(id, 'temp', prop) : prop;
+  }
+
+  gasPpm(id: string): number {
+    return this.physVal(id, 'ppm', clamp(Number(this.getProps(id).ppm ?? 150), 0, 10000));
+  }
+
+  /** 1 → baru dinyalakan (dingin), 0 → sudah panas */
+  warmBias(id: string): number {
+    return clamp01(1 - (this.warmT.get(id) ?? 0) / 8);
+  }
+
+  massGrams(id: string): number {
+    return this.physVal(id, 'g', clamp(Number(this.getProps(id).grams ?? 0), 0, 5000));
+  }
+
+  stepperState(id: string) {
+    let s = this.steppers.get(id);
+    if (!s) {
+      s = { pos: 0, coils: 0, rpm: 10, phase: 0 };
+      this.steppers.set(id, s);
+    }
+    return s;
+  }
+
+  /** komponen tipe `type` yang pin `pin`-nya tersambung ke pin papan `gp` */
+  private partOnPin(type: PartType, pin: string, gp: number): Ctx | null {
+    for (const p of this.parts) {
+      if (p.type !== type) continue;
+      const x = this.ctx.get(p.id);
+      if (x && x.net(pin)?.uno.includes(gp)) return x;
+    }
+    return null;
+  }
+
+  serverReply(): string | undefined {
+    const esp = this.parts.find((p) => p.type === 'esp32');
+    const r = esp ? this.getProps(esp.id).serverReply : undefined;
+    return typeof r === 'string' ? r : undefined;
+  }
+
+  /** UID kartu di atas RC522 yang SDA-nya di `ss` (''= tidak ada kartu / tidak siap) */
+  rfidCard(ss: number): string {
+    if (!this.powered) return '';
+    const x = this.partOnPin('rfid', 'SDA', ss);
+    if (!x) return '';
+    const vcc = x.v('3V3');
+    if (vcc === null || vcc < 3 || !x.ground('GND')) return '';
+    const spi = this.board.kind === 'esp32' ? { SCK: 18, MOSI: 23, MISO: 19 } : { SCK: 13, MOSI: 11, MISO: 12 };
+    for (const [pin, gp] of Object.entries(spi)) if (!x.net(pin).uno.includes(gp)) return '';
+    return String(x.props.card ?? '').trim().toUpperCase();
+  }
+
+  /** bacaan mentah 24-bit HX711 (null = modul tidak menjawab) */
+  hx711Raw(dt: number, sck: number): number | null {
+    if (!this.powered) return null;
+    const x = this.partOnPin('hx711', 'DT', dt);
+    if (!x || !x.net('SCK').uno.includes(sck)) return null;
+    const vcc = x.v('VCC');
+    if (vcc === null || vcc < 2.7 || !x.ground('GND')) return null;
+    // offset wadah kosong + faktor kalibrasi khas load cell 1 kg (≈ 420 hitungan/gram) + derau
+    return Math.round(84_000 + this.massGrams(x.id) * 420 + (Math.random() - 0.5) * 120);
+  }
+
+  /**
+   * Gerakkan stepper yang IN1..IN4-nya tersambung ke `pins` (urutan argumen Stepper()).
+   * Mengembalikan arah efektif: 1/−1 berputar, 0 = urutan pin salah (motor hanya bergetar),
+   * null = tidak ada stepper bertenaga di pin itu.
+   */
+  stepperStep(pins: number[], steps: number, rpm: number): number | null {
+    if (!this.powered || pins.length !== 4) return null;
+    for (const p of this.parts) {
+      if (p.type !== 'stepper') continue;
+      const x = this.ctx.get(p.id)!;
+      const coilOf = pins.map((gp) => ['IN1', 'IN2', 'IN3', 'IN4'].findIndex((n) => x.net(n).uno.includes(gp)));
+      if (coilOf.some((c) => c < 0)) continue;
+      const vcc = x.v('VCC');
+      const st = this.stepperState(p.id);
+      st.rpm = rpm;
+      if (vcc === null || vcc < 4 || !x.ground('GND')) return null;
+      // urutan full-step pustaka Stepper (4 kabel): 1010, 0110, 0101, 1001 untuk (p1,p2,p3,p4)
+      const SEQ = [[1, 0, 1, 0], [0, 1, 1, 0], [0, 1, 0, 1], [1, 0, 0, 1]];
+      const phaseOf = (k: number) => {
+        let m = 0;
+        SEQ[k].forEach((on, i) => { if (on) m |= 1 << coilOf[i]; });
+        // pasangan kumparan bersebelahan AB, BC, CD, DA → posisi medan 0..3
+        return ({ 0b0011: 0, 0b0110: 1, 0b1100: 2, 0b1001: 3 } as Record<number, number>)[m] ?? -1;
+      };
+      const ph = [0, 1, 2, 3].map(phaseOf);
+      let dir = 0;
+      if (ph.every((v) => v >= 0)) {
+        const d = (ph[1] - ph[0] + 4) % 4;
+        if ([1, 2, 3].every((k) => (ph[(k + 1) % 4] - ph[k] + 4) % 4 === d) && (d === 1 || d === 3)) dir = d === 1 ? 1 : -1;
+      }
+      const n = Math.trunc(steps);
+      st.phase = (((st.phase + n) % 4) + 4) % 4;
+      let m = 0;
+      SEQ[st.phase].forEach((on, i) => { if (on) m |= 1 << coilOf[i]; });
+      st.coils = m;
+      st.pos += dir * n;
+      return dir;
+    }
+    return null;
+  }
+
 
   soilMoisture(id: string, propVal: number): number {
     const p = clamp(propVal, 0, 100);
@@ -742,9 +994,11 @@ export class Circuit implements IO {
     return clamp(Math.round((v / vLogic) * max + (Math.random() - 0.5) * 1.2), 0, max);
   }
 
-  pulse(p: number, _level: number, clock: number): number {
+  pulse(p: number, level: number, clock: number): number {
     const net = this.unoNet[p];
     if (!net || !this.powered) return 0;
+    // ECHO HC-SR04 hanya menghasilkan pulsa HIGH; pulseIn(pin, LOW) menunggu sampai batas waktu
+    if (level !== 1) return 0;
     for (const np of net.pins) {
       if (np.type !== 'ultrasonic' || np.pin.id !== 'ECHO') continue;
       const x = this.ctx.get(np.partId)!;
@@ -755,7 +1009,7 @@ export class Circuit implements IO {
       const tt = this.board.trigT[tp];
       if (tt < 0 || clock - tt > 60000) continue;
       this.board.trigT[tp] = -1;
-      const d = clamp(+x.props.distance || 0, 2, 400);
+      const d = clamp(this.distanceCm(np.partId), 2, 400);
       this.onPing(np.partId);
       return d * 58.31 * (1 + (Math.random() - 0.5) * 0.008);
     }
@@ -770,7 +1024,7 @@ export class Circuit implements IO {
       const x = this.ctx.get(np.partId)!;
       const vcc = x.v('VCC');
       if (vcc === null || vcc < 3 || !x.ground('GND')) continue;
-      const t = (+x.props.temp || 0) + (Math.random() - 0.5) * 0.3;
+      const t = this.tempC(np.partId) + (Math.random() - 0.5) * 0.3;
       const h = (+x.props.hum || 0) + (Math.random() - 0.5) * 0.8;
       return { t: Math.round(t * 10) / 10, h: Math.round(clamp(h, 0, 100)) };
     }
@@ -811,11 +1065,116 @@ export class Circuit implements IO {
         (out[p.id] ??= {}).moisture = this.soilMoisture(p.id, propVal);
       }
     }
+    this.stepPhysics(dt, out);
+  }
+
+  /** umpan balik aktuator → sensor (tandon, suhu, gas, pakan) */
+  private stepPhysics(dt: number, out: Record<string, Record<string, any>>) {
+    if (dt <= 0) return;
+    const pumping = this.powered && this.parts.some((p) => p.type === 'pump' && out[p.id]?.on === 1);
+    const heating = this.powered && this.parts.some((p) => p.type === 'led' && this.getProps(p.id).heat && (out[p.id]?.b ?? 0) > 0.5);
+    let fan = 0;
+    for (const p of this.parts) {
+      if (p.type === 'motor' && this.getProps(p.id).fan) fan = Math.max(fan, clamp01(Math.abs(out[p.id]?.rpm ?? 0) / 180));
+    }
+    if (!this.powered) fan = 0;
+    let feeding = 0;
+    for (const p of this.parts) {
+      if (p.type === 'servo' && this.getProps(p.id).feeder && this.powered) {
+        // bukaan pintu = sudut terkecil antara posisi nyata & perintah (menutup langsung menghentikan aliran)
+        const o = out[p.id];
+        const open = Math.min(o?.angle ?? 0, o?.target ?? 0);
+        feeding = Math.max(feeding, clamp01((open - 30) / 60));
+      }
+    }
+
+    for (const p of this.parts) {
+      const props = this.getProps(p.id);
+      const o = (out[p.id] ??= {});
+      if (p.type === 'ultrasonic' && props.tank) {
+        const h = clamp(Number(props.tankHeight) || 100, 10, 400);
+        const prop = clamp(+props.distance || 0, 2, 400);
+        const cur = this.physVal(p.id, 'dist', prop);
+        // pompa mengisi ±4 cm/dtk; tanpa pompa air terpakai rumah ±0,25 cm/dtk
+        const next = pumping ? Math.max(5, cur - 4 * dt) : Math.min(h, cur + 0.25 * dt);
+        this.physSet(p.id, 'dist', prop, next);
+        o.distance = next;
+        o.level = clamp01((h - next) / h);
+      } else if (p.type === 'dht' && props.thermal) {
+        const amb = +props.temp || 0;
+        const cur = this.physVal(p.id, 'temp', amb);
+        // orde-1: pemanas menuju ±48 °C (τ 25 dtk), tanpa pemanas kembali ke suhu ruang (τ 60 dtk)
+        let dT = heating ? (48 - cur) / 25 : (amb - cur) / 60;
+        if (fan > 0) dT += ((amb - cur) / 15) * fan;
+        this.physSet(p.id, 'temp', amb, cur + dT * dt);
+        o.temp = Math.round((cur + dT * dt) * 10) / 10;
+      } else if (p.type === 'mq2') {
+        const base = clamp(Number(props.ppm ?? 150), 0, 10000);
+        const cur = this.physVal(p.id, 'ppm', base);
+        let d = props.leak ? 350 : (base - cur) / 30;
+        if (fan > 0) d += ((base - cur) / 6) * fan;
+        this.physSet(p.id, 'ppm', base, clamp(cur + d * dt, 0, 10000));
+        const vcc = this.ctx.get(p.id)?.v('VCC');
+        if (this.powered && vcc !== null && vcc !== undefined && vcc >= 4) this.warmT.set(p.id, (this.warmT.get(p.id) ?? 0) + dt);
+        else this.warmT.delete(p.id);
+      } else if (p.type === 'hx711' && feeding > 0) {
+        const prop = clamp(Number(props.grams ?? 0), 0, 5000);
+        const cur = this.physVal(p.id, 'g', prop);
+        this.physSet(p.id, 'g', prop, Math.min(1000, cur + 60 * feeding * dt));
+      }
+    }
   }
 
   /** nama pin Uno yang sedang menggerakkan pin komponen (untuk inspektor) */
   ctxOf(id: string): Ctx | undefined {
     return this.ctx.get(id);
+  }
+
+  /**
+   * Perebutan tegangan saat ini: pin OUTPUT yang melawan rel (GND vs HIGH, 5V/3.3V/baterai vs LOW)
+   * atau dua pin OUTPUT di satu net dengan level berbeda. Murni (tanpa efek samping) — Runtime.checkShorts()
+   * yang mengurus agar tiap kondisi hanya diperingatkan sekali sampai hilang.
+   */
+  contention(): { key: string; msg: string }[] {
+    const out: { key: string; msg: string }[] = [];
+    if (!this.powered) return out;
+    const b = this.board;
+    const boardName = b.kind === 'esp32' ? 'ESP32' : 'Arduino';
+    for (const n of this.nets) {
+      if (!n.uno.length) continue;
+      const outs = n.uno.filter((p) => b.mode[p] === OUTPUT);
+      if (!outs.length) continue;
+      const low = n.gnd || n.batN;
+      const hot = n.v5 ? '5V' : n.v33 ? '3.3V' : n.batP ? 'kutub (+) baterai' : '';
+      for (const p of outs) {
+        const lv = b.level[p];
+        const nm = pinName(p, b.kind);
+        if (low && lv > 0) {
+          out.push({
+            key: `gnd:${p}`,
+            msg: `Korsleting! Pin ${nm} ${boardName} mengeluarkan HIGH padahal tersambung langsung ke GND — arus besar bisa merusak pin. Lepas kabel itu atau ubah kodenya.`,
+          });
+        }
+        if (hot && lv < 1) {
+          out.push({
+            key: `vcc:${p}`,
+            msg: `Korsleting! Pin ${nm} ${boardName} mengeluarkan LOW padahal tersambung langsung ke ${hot} — arus besar bisa merusak pin. Lepas kabel itu atau ubah kodenya.`,
+          });
+        }
+      }
+      if (outs.length > 1) {
+        const hi = outs.filter((p) => b.level[p] > 0);
+        const lo = outs.filter((p) => b.level[p] < 1);
+        if (hi.length && lo.length && !(hi.length === 1 && lo.length === 1 && hi[0] === lo[0])) {
+          const names = [...outs].sort((x, y) => x - y);
+          out.push({
+            key: `pins:${names.join(',')}`,
+            msg: `Korsleting! Pin ${names.map((p) => pinName(p, b.kind)).join(' dan ')} ${boardName} tersambung satu sama lain tetapi mengeluarkan level berbeda (HIGH melawan LOW).`,
+          });
+        }
+      }
+    }
+    return out;
   }
 
   check(): Problems {

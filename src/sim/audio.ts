@@ -72,6 +72,21 @@ class BuzzerAudio {
     }
   }
 
+  /** hapus suara buzzer yang komponennya sudah tidak ada di meja */
+  prune(keep: Set<string>) {
+    for (const [id, v] of this.voices) {
+      if (keep.has(id)) continue;
+      try {
+        v.osc.stop();
+      } catch {
+        /* sudah berhenti */
+      }
+      v.osc.disconnect();
+      v.gain.disconnect();
+      this.voices.delete(id);
+    }
+  }
+
   silence() {
     const ctx = this.ctx;
     if (!ctx) return;

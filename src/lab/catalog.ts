@@ -4,7 +4,8 @@
 export type PartType =
   | 'uno' | 'esp32' | 'breadboard' | 'led' | 'rgb' | 'buzzer' | 'lcd' | 'seg7'
   | 'oled' | 'neopixel' | 'button' | 'pot' | 'keypad' | 'joystick' | 'ultrasonic' | 'ldr' | 'dht' | 'pir' | 'ir' | 'soil'
-  | 'servo' | 'motor' | 'l298n' | 'relay' | 'pump' | 'battery';
+  | 'servo' | 'motor' | 'l298n' | 'relay' | 'pump' | 'battery'
+  | 'mq2' | 'rain' | 'rfid' | 'hx711' | 'stepper';
 
 export const isMcu = (t: PartType) => t === 'uno' || t === 'esp32';
 
@@ -558,6 +559,72 @@ export const CATALOG: Record<PartType, PartDef> = {
     ],
     props: {},
   },
+  mq2: {
+    type: 'mq2', name: 'Sensor gas MQ-2 (LPG/asap)', short: 'Sensor Gas', code: 'SNS-07', category: 'sensor',
+    desc: 'Mendeteksi gas LPG, metana, dan asap. AO naik seiring kadar gas; DO menjadi LOW saat melewati ambang trimpot.',
+    size: [36, 22], height: 24,
+    pins: headerPins(-15.5, [
+      ['VCC', 'VCC', 'Daya 5 V — elemen pemanas sensor butuh ±150 mA', 'power'],
+      ['GND', 'GND', 'Ground — sambung ke GND', 'gnd'],
+      ['DO', 'DO', 'Keluaran digital: LOW saat gas melewati ambang', 'signal'],
+      ['AO', 'AO', 'Keluaran analog: makin tinggi makin pekat gasnya', 'signal'],
+    ]),
+    props: { ppm: 150, leak: false },
+  },
+  rain: {
+    type: 'rain', name: 'Sensor hujan (FC-37 + LM393)', short: 'Sensor Hujan', code: 'SNS-08', category: 'sensor',
+    desc: 'Pelat sensor mendeteksi tetesan air. AO turun saat basah; DO menjadi LOW saat hujan melewati ambang.',
+    size: [64, 32], offset: [4, 0], height: 10,
+    pins: headerPins(-25.5, [
+      ['VCC', 'VCC', 'Daya modul — 3,3 V atau 5 V', 'power'],
+      ['GND', 'GND', 'Ground — sambung ke GND', 'gnd'],
+      ['DO', 'DO', 'Keluaran digital: LOW saat pelat basah', 'signal'],
+      ['AO', 'AO', 'Keluaran analog: tinggi saat kering, rendah saat basah', 'signal'],
+    ]),
+    props: { wet: 0 },
+  },
+  rfid: {
+    type: 'rfid', name: 'Pembaca RFID RC522 (13,56 MHz)', short: 'RFID', code: 'INP-05', category: 'masukan',
+    desc: 'Membaca UID kartu/gantungan kunci RFID lewat SPI. Logika 3,3 V — jangan beri daya 5 V.',
+    size: [60, 40], height: 8,
+    pins: headerPins(-27.5, [
+      ['SDA', 'SDA', 'SS / chip select SPI (Uno: D10)', 'signal'],
+      ['SCK', 'SCK', 'Clock SPI (Uno: D13)', 'signal'],
+      ['MOSI', 'MOSI', 'Data dari Arduino ke modul (Uno: D11)', 'signal'],
+      ['MISO', 'MISO', 'Data dari modul ke Arduino (Uno: D12)', 'signal'],
+      ['IRQ', 'IRQ', 'Interupsi — boleh tidak disambung', 'signal'],
+      ['GND', 'GND', 'Ground — sambung ke GND', 'gnd'],
+      ['RST', 'RST', 'Reset modul (Uno: D9)', 'signal'],
+      ['3V3', '3.3V', 'Daya 3,3 V — BUKAN 5 V', 'power'],
+    ]),
+    props: { card: '' },
+  },
+  hx711: {
+    type: 'hx711', name: 'Timbangan load cell + HX711', short: 'Timbangan', code: 'SNS-09', category: 'sensor',
+    desc: 'Load cell 1 kg dengan penguat ADC 24-bit HX711. Membaca berat benda di atas wadah timbangan.',
+    size: [80, 44], offset: [6, 0], height: 22,
+    pins: headerPins(-31.5, [
+      ['GND', 'GND', 'Ground — sambung ke GND', 'gnd'],
+      ['DT', 'DT', 'Data serial HX711 (DOUT)', 'signal'],
+      ['SCK', 'SCK', 'Clock serial HX711 (PD_SCK)', 'signal'],
+      ['VCC', 'VCC', 'Daya 2,7–5 V', 'power'],
+    ]),
+    props: { grams: 0 },
+  },
+  stepper: {
+    type: 'stepper', name: 'Motor stepper 28BYJ-48 + ULN2003', short: 'Stepper', code: 'ACT-06', category: 'aktuator',
+    desc: 'Motor stepper 5 V dengan gir reduksi (2048 langkah/putaran). Driver ULN2003 menyalakan 4 kumparan bergantian.',
+    size: [70, 38], offset: [6, 0], height: 24,
+    pins: headerPins(-28.5, [
+      ['IN1', 'IN1', 'Kumparan A (biru)', 'signal'],
+      ['IN2', 'IN2', 'Kumparan B (merah muda)', 'signal'],
+      ['IN3', 'IN3', 'Kumparan C (kuning)', 'signal'],
+      ['IN4', 'IN4', 'Kumparan D (oranye)', 'signal'],
+      ['VCC', '+5V', 'Daya motor 5 V (bisa dari baterai)', 'power'],
+      ['GND', 'GND', 'Ground — satukan dengan GND Arduino', 'gnd'],
+    ]),
+    props: {},
+  },
 };
 
 export const CATEGORY_LABEL: Record<Category, string> = {
@@ -571,9 +638,9 @@ export const CATEGORY_LABEL: Record<Category, string> = {
 
 export const PALETTE: { cat: Category; types: PartType[] }[] = [
   { cat: 'keluaran', types: ['led', 'rgb', 'buzzer', 'lcd', 'seg7', 'oled', 'neopixel'] },
-  { cat: 'masukan', types: ['button', 'pot', 'keypad', 'joystick'] },
-  { cat: 'sensor', types: ['ultrasonic', 'ldr', 'dht', 'pir', 'ir', 'soil'] },
-  { cat: 'aktuator', types: ['servo', 'motor', 'l298n', 'relay', 'pump'] },
+  { cat: 'masukan', types: ['button', 'pot', 'keypad', 'joystick', 'rfid'] },
+  { cat: 'sensor', types: ['ultrasonic', 'ldr', 'dht', 'pir', 'ir', 'soil', 'mq2', 'rain', 'hx711'] },
+  { cat: 'aktuator', types: ['servo', 'motor', 'l298n', 'relay', 'pump', 'stepper'] },
   { cat: 'daya', types: ['battery'] },
   { cat: 'papan', types: ['breadboard', 'esp32', 'uno'] },
 ];
@@ -611,3 +678,11 @@ export function pinsByLabel(type: PartType, labelOrId: string): PinDef[] {
   }
   return def.pins.filter((p) => p.label === labelOrId);
 }
+
+/** kartu RFID virtual yang bisa "ditempelkan" lewat Inspector */
+export const RFID_CARDS: { uid: string; name: string }[] = [
+  { uid: 'DE AD BE EF', name: 'Kartu siswa — Ani' },
+  { uid: '12 34 56 78', name: 'Kartu siswa — Budi' },
+  { uid: 'A1 B2 C3 D4', name: 'Gantungan kunci — Citra' },
+  { uid: '0F 0E 0D 0C', name: 'Kartu tidak terdaftar' },
+];

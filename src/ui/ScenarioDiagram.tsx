@@ -270,6 +270,52 @@ function partGlyph(p: MissionPart) {
           <rect x={-3} y={-6} width={14} height={12} rx={1.5} fill="#38bdf8" stroke="#1d2350" strokeWidth={1} />
         </g>
       );
+    case 'mq2':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#1d3f8f" stroke="#1d2350" strokeWidth={1.4} />
+          <circle cx={5} cy={0} r={9.5} fill="#cbd5e1" stroke="#1d2350" strokeWidth={1.2} />
+          <circle cx={5} cy={0} r={6} fill="none" stroke="#64748b" strokeWidth={0.8} strokeDasharray="1.2 1.2" />
+        </g>
+      );
+    case 'rain':
+      return (
+        <g>
+          <rect x={-29} y={-11} width={12} height={22} rx={1.5} fill="#1d3f8f" stroke="#1d2350" strokeWidth={1.2} />
+          <rect x={-8} y={-15} width={44} height={30} rx={2} fill="#18325f" stroke="#1d2350" strokeWidth={1.4} />
+          {[-10, -5, 0, 5, 10].map((y) => (
+            <line key={y} x1={-5} y1={y} x2={33} y2={y} stroke="#e2e8f0" strokeWidth={1.1} />
+          ))}
+        </g>
+      );
+    case 'rfid':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#1d4fa8" stroke="#1d2350" strokeWidth={1.4} />
+          <rect x={-4} y={-15} width={32} height={28} rx={2} fill="none" stroke="#f2c21c" strokeWidth={1.2} />
+          <rect x={0} y={-11} width={24} height={20} rx={2} fill="none" stroke="#f2c21c" strokeWidth={1} />
+        </g>
+      );
+    case 'hx711':
+      return (
+        <g>
+          <rect x={-38} y={-12} width={14} height={24} rx={1.5} fill="#0f6b3a" stroke="#1d2350" strokeWidth={1.2} />
+          <rect x={-5} y={-15} width={54} height={30} rx={2} fill="#334155" stroke="#1d2350" strokeWidth={1.2} />
+          <circle cx={24} cy={0} r={18} fill="#f1f5f9" stroke="#1d2350" strokeWidth={1.4} />
+          <text x={24} y={3} textAnchor="middle" fontSize={7} fontWeight={700} fill="#1d2350" fontFamily="monospace">g</text>
+        </g>
+      );
+    case 'stepper':
+      return (
+        <g>
+          <rect x={-30} y={-17} width={32} height={34} rx={2} fill="#0f6b3a" stroke="#1d2350" strokeWidth={1.4} />
+          <circle cx={26} cy={0} r={14} fill="#cbd5e1" stroke="#1d2350" strokeWidth={1.4} />
+          <circle cx={26} cy={4} r={2.5} fill="#e9b949" stroke="#1d2350" strokeWidth={0.8} />
+          {[0, 1, 2, 3].map((i) => (
+            <circle key={i} cx={-14 + i * 3} cy={-10} r={1.1} fill="#ef4444" />
+          ))}
+        </g>
+      );
     default:
       return <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#fff" stroke="#1d2350" strokeWidth={1.2} />;
   }

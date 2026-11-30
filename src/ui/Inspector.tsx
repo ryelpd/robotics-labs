@@ -1,6 +1,6 @@
 // Kartu komponen terpilih: kendali masukan (kenop, jarak, suhu…), sambungan, aksi.
 import { useEffect, useRef, useState } from 'react';
-import { CATALOG, LED_COLORS, SERVO_KINDS, isMcu, pinKey } from '../lab/catalog';
+import { CATALOG, LED_COLORS, RFID_CARDS, SERVO_KINDS, isMcu, pinKey } from '../lab/catalog';
 import { endLabel } from '../lab/labels';
 import { useLab, type PartInst } from '../lab/store';
 import { OUTPUT } from '../sim/arduino';
@@ -124,19 +124,47 @@ const KEYPAD_KEYS = [
   '*', '0', '#', 'D',
 ];
 
+/**
+ * Pulsa "gerakan" PIR hidup di luar komponen: bila panel ditutup sebelum 2 detik,
+ * sensor tetap kembali ke "tidak ada gerakan" (tidak tersangkut menyala).
+ */
+const pirTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function pulsePir(partId: string) {
+  const prev = pirTimers.get(partId);
+  if (prev) clearTimeout(prev);
+  useLab.getState().setProp(partId, 'motion', true);
+  pirTimers.set(
+    partId,
+    setTimeout(() => {
+      pirTimers.delete(partId);
+      useLab.getState().setProp(partId, 'motion', false);
+    }, 2000),
+  );
+}
+function cancelPirPulse(partId: string) {
+  const t = pirTimers.get(partId);
+  if (t) clearTimeout(t);
+  pirTimers.delete(partId);
+}
+
 function Controls({ part }: { part: PartInst }) {
   const set = (k: string, v: any) => useLab.getState().setProp(part.id, k, v);
   const usb = useLab((s) => s.usb);
   const hasEsp32 = useLab((s) => Object.values(s.parts).some((p) => p.type === 'esp32'));
-  const pirPulseRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (pirPulseRef.current) clearTimeout(pirPulseRef.current);
-  }, []);
   const o = useLive(() => {
     const l = live.parts[part.id];
     if (part.type === 'servo') return Math.round(l?.angle ?? 90);
     if (part.type === 'motor') return Math.round(l?.rpm ?? 0) + (l?.weak ? 0.5 : 0);
-    if (part.type === 'ultrasonic') return robot.arena && sim.motors() ? Math.round(robot.dist) : -1;
+    if (part.type === 'ultrasonic') {
+      if (robot.arena && sim.motors()) return Math.round(robot.dist);
+      // tandon: jarak permukaan air berubah oleh pompa (fisika rangkaian)
+      if (part.props.tank) return Math.round(Number(l?.distance ?? part.props.distance));
+      return -1;
+    }
+    if (part.type === 'dht') return Math.round(Number(l?.temp ?? part.props.temp) * 10) / 10;
+    if (part.type === 'mq2') return Math.round(Number(l?.ppm ?? part.props.ppm ?? 150));
+    if (part.type === 'hx711') return Math.round(Number(l?.grams ?? part.props.grams ?? 0));
+    if (part.type === 'stepper') return Math.round(Number(l?.angle ?? 0));
     if (part.type === 'relay') return l?.on ? 1 : 0;
     if (part.type === 'pump') return l?.on ? 1 : 0;
     if (part.type === 'soil') return Math.round(l?.moisture ?? part.props.moisture ?? 25);
@@ -159,6 +187,18 @@ function Controls({ part }: { part: PartInst }) {
         <>
           <PinMonitor kind="esp32" />
           <WifiMonitor />
+          <label className="ctl">
+            <span className="ctl-top"><span>Balasan server (HTTP GET)</span></span>
+            <input
+              type="text"
+              className="text-input"
+              value={String(part.props.serverReply ?? '')}
+              placeholder='{"status":"ok"}'
+              maxLength={200}
+              onChange={(e) => set('serverReply', e.target.value)}
+              aria-label="Balasan server untuk HTTP GET"
+            />
+          </label>
           <button className="btn" onClick={() => useLab.getState().toggleUsb()} title="Klik untuk mencabut atau memasang kabel USB">
             <span>{usb ? 'Cabut kabel USB' : 'Pasang kabel USB'}</span>
           </button>
@@ -213,6 +253,17 @@ function Controls({ part }: { part: PartInst }) {
         <Slider label="Putaran kenop" unit="%" min={0} max={100} value={Math.round((part.props.value ?? 0.5) * 100)} onChange={(v) => set('value', v / 100)} />
       );
     case 'ultrasonic':
+      if (part.props.tank) {
+        const h = Number(part.props.tankHeight) || 100;
+        const level = Math.round(Math.max(0, Math.min(100, ((h - o) / h) * 100)));
+        return (
+          <>
+            <div className="meter"><span>Isi tandon</span><b>{level}% · {o} cm ke air</b></div>
+            <Slider label="Jarak awal ke permukaan air" unit=" cm" min={5} max={h} value={Math.round(part.props.distance)} onChange={(v) => set('distance', v)} />
+            <div className="note">Pompa yang menyala menaikkan air (jarak mengecil); saat mati, air terpakai perlahan.</div>
+          </>
+        );
+      }
       return o >= 0 ? (
         <div className="note">Jarak dikendalikan <b>Arena</b>: {o} cm. Matikan Arena di peta lintasan untuk menggeser balok sendiri.</div>
       ) : (
@@ -231,8 +282,71 @@ function Controls({ part }: { part: PartInst }) {
     case 'dht':
       return (
         <>
-          <Slider label="Suhu udara" unit=" °C" min={0} max={50} step={0.5} value={part.props.temp} onChange={(v) => set('temp', v)} />
+          {part.props.thermal && <div className="meter"><span>Suhu terukur</span><b>{o.toFixed(1)} °C</b></div>}
+          <Slider
+            label={part.props.thermal ? 'Suhu ruang (awal)' : 'Suhu udara'}
+            unit=" °C" min={0} max={50} step={0.5} value={part.props.temp} onChange={(v) => set('temp', v)}
+          />
           <Slider label="Kelembapan" unit=" %" min={20} max={95} value={part.props.hum} onChange={(v) => set('hum', v)} />
+          {part.props.thermal && (
+            <div className="note">Pemanas yang menyala menaikkan suhu perlahan; kipas mempercepat pendinginan ke suhu ruang.</div>
+          )}
+        </>
+      );
+    case 'mq2':
+      return (
+        <>
+          <div className="meter"><span>Kadar gas</span><b>{o} ppm</b></div>
+          <label className="check">
+            <input type="checkbox" checked={!!part.props.leak} onChange={(e) => set('leak', e.target.checked)} />
+            <span>Kebocoran gas LPG</span>
+          </label>
+          <Slider label="Kadar gas dasar" unit=" ppm" min={100} max={5000} step={50} value={Math.round(part.props.ppm ?? 150)} onChange={(v) => set('ppm', v)} />
+          <div className="note">Saat bocor, kadar gas naik terus; kipas exhaust yang menyala membuangnya keluar ruangan.</div>
+        </>
+      );
+    case 'rain':
+      return (
+        <>
+          <Slider label="Intensitas hujan" unit=" %" min={0} max={100} value={Math.round(part.props.wet ?? 0)} onChange={(v) => set('wet', v)} />
+          <div className="note">Nilai <code>analogRead()</code> tinggi saat pelat kering dan turun saat basah. <b>DO</b> menjadi LOW saat hujan.</div>
+        </>
+      );
+    case 'rfid': {
+      const cur = String(part.props.card ?? '');
+      return (
+        <>
+          <div className="meter"><span>Kartu di atas pembaca</span><b>{cur || '—'}</b></div>
+          <div className="card-list" role="group" aria-label="Tempelkan kartu RFID">
+            {RFID_CARDS.map((c) => (
+              <button
+                key={c.uid}
+                type="button"
+                className={`btn ${cur === c.uid ? 'on' : ''}`}
+                onClick={() => set('card', cur === c.uid ? '' : c.uid)}
+                title={`UID ${c.uid}`}
+              >
+                <span>{cur === c.uid ? 'Angkat' : 'Tempel'} · {c.name}</span>
+              </button>
+            ))}
+          </div>
+          <div className="note">RC522 bekerja di <b>3,3 V</b>. Sambungkan lewat SPI: SDA→D10, SCK→D13, MOSI→D11, MISO→D12, RST→D9.</div>
+        </>
+      );
+    }
+    case 'hx711':
+      return (
+        <>
+          <div className="meter"><span>Berat di wadah</span><b>{o} g</b></div>
+          <Slider label="Beban awal" unit=" g" min={0} max={1000} step={5} value={Math.round(part.props.grams ?? 0)} onChange={(v) => set('grams', v)} />
+          <div className="note">Panggil <code>scale.tare()</code> saat wadah kosong, lalu <code>get_units()</code> untuk membaca gram.</div>
+        </>
+      );
+    case 'stepper':
+      return (
+        <>
+          <div className="meter"><span>Posisi poros</span><b>{o}°</b></div>
+          <div className="note">28BYJ-48: <b>2048 langkah</b> per putaran (mode full-step). Driver ULN2003 menyalakan kumparan A–D bergantian.</div>
         </>
       );
     case 'servo': {
@@ -329,17 +443,20 @@ function Controls({ part }: { part: PartInst }) {
       return (
         <>
           <label className="check">
-            <input type="checkbox" checked={!!part.props.motion} onChange={(e) => set('motion', e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={!!part.props.motion}
+              onChange={(e) => {
+                cancelPirPulse(part.id);
+                set('motion', e.target.checked);
+              }}
+            />
             <span>Gerakan terdeteksi</span>
           </label>
           <button
             type="button"
             className="btn"
-            onClick={() => {
-              set('motion', true);
-              if (pirPulseRef.current) clearTimeout(pirPulseRef.current);
-              pirPulseRef.current = setTimeout(() => set('motion', false), 2000);
-            }}
+            onClick={() => pulsePir(part.id)}
           >
             <span>Picu gerakan (2 dtk)</span>
           </button>

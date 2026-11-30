@@ -17,6 +17,7 @@
     "src/lab/catalog.ts",
     "src/lab/geometry.ts",
     "src/lab/missions.ts",
+    "src/lab/validate.ts",
     "src/sim/arduino.ts",
     "src/sim/circuit.ts",
     "src/sim/interp.ts",
