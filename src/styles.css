@@ -3122,3 +3122,122 @@ input[type='range']::-moz-range-thumb {
 .l-card-foot .best {
   margin-left: 4px;
 }
+
+/* ───────── Mode Mobil ───────── */
+.car-hud {
+  position: absolute;
+  left: calc(var(--rail) + var(--gap) * 2);
+  top: calc(var(--top) + var(--gap) * 2);
+  width: 300px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 2px solid var(--ink);
+  background: var(--paper);
+  box-shadow: 4px 4px 0 var(--ink);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+}
+.app.rail-min .car-hud {
+  /* di bawah tombol "Rak" yang diciutkan */
+  left: var(--gap);
+  top: calc(var(--top) + var(--gap) * 2 + 40px);
+}
+.car-hud header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.car-hud header b {
+  flex: 1;
+  font: 700 16px/1.1 var(--pixel);
+  color: var(--ink);
+}
+.car-hud .car-exit {
+  height: 30px;
+}
+.car-hud .btn-icon {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+.car-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+.car-row .car-run {
+  height: 28px;
+  margin-left: auto;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+.car-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+.car-telemetry {
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #101426;
+  color: #a7f3d0;
+  font: 600 11.5px/1.3 var(--mono);
+  min-height: 1.3em;
+}
+.car-telemetry.hit {
+  color: #fecaca;
+  background: #4c0d12;
+}
+.car-pad {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--gap) * 2);
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: repeat(3, 56px);
+  grid-template-rows: repeat(2, 56px);
+  gap: 6px;
+  z-index: 5;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+.pad-btn {
+  border-radius: 12px;
+  border: 2px solid var(--ink);
+  background: var(--paper);
+  box-shadow: 3px 3px 0 var(--ink);
+  font-size: 20px;
+  color: var(--ink);
+  touch-action: none;
+}
+.pad-btn.on {
+  background: var(--yellow);
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+.pad-up { grid-column: 2; grid-row: 1; }
+.pad-left { grid-column: 1; grid-row: 2; }
+.pad-down { grid-column: 2; grid-row: 2; }
+.pad-right { grid-column: 3; grid-row: 2; }
+.car-ready {
+  margin-top: 8px;
+  background: #ede9fe;
+}
+.robomap .car-enter {
+  background: var(--yellow);
+  font-weight: 700;
+}
+@media (max-width: 760px) {
+  .car-hud {
+    left: 8px;
+    right: 8px;
+    top: 8px;
+    width: auto;
+  }
+}

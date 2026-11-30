@@ -30,6 +30,8 @@ function StepsTab() {
   const done = useLab((s) => s.stepsDone);
   const running = useLab((s) => s.running);
   const inChallenge = useLab((s) => !!s.challengeId);
+  const isRobot = useLab((s) => s.order.filter((id) => s.parts[id]?.type === 'motor').length >= 2);
+  const carOn = useLab((s) => s.car.on);
   useEffect(() => () => {
     if (flashTimer) {
       clearTimeout(flashTimer);
@@ -114,6 +116,17 @@ function StepsTab() {
                   <span>Jalankan</span>
                 </button>
               )}
+            </div>
+          )}
+          {allDone && isRobot && !carOn && (
+            <div className="ready car-ready">
+              <div>
+                <b>Robot siap jalan!</b>
+                <span>Jadikan rakitanmu mobil sungguhan di lapangan 3D — dikendalikan kode atau disetir manual.</span>
+              </div>
+              <button className="btn btn-run" onClick={() => useLab.getState().enterCar()}>
+                <span>Jadikan Mobil</span>
+              </button>
             </div>
           )}
         </>

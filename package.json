@@ -13,8 +13,9 @@
     "test:components": "tsx scripts/components-test.ts",
     "test:missions": "tsx scripts/missions-extra-test.ts",
     "test:challenges": "tsx scripts/challenges-test.ts",
+    "test:car": "tsx scripts/car-test.ts",
     "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.lib.json",
-    "test": "npm run typecheck && npm run test:sim && npm run test:core && npm run test:components && npm run test:missions && npm run test:challenges"
+    "test": "npm run typecheck && npm run test:sim && npm run test:core && npm run test:components && npm run test:missions && npm run test:challenges && npm run test:car"
   },
   "exports": {
     "./core": {

@@ -157,8 +157,16 @@ export class SimulationSession {
       (id) => {
         const p = this.parts.get(id);
         if (!p) return {};
-        if (p.type === 'ultrasonic' && this.robot.arena && this.motors()) {
+        if (p.type === 'ultrasonic' && this.robot.bounded && this.motors()) {
           return { ...p.props, distance: this.robot.dist };
+        }
+        if (p.type === 'ir' && this.robot.track && this.motors()) {
+          // sensor IR membaca garis di bawah hidung robot virtual (kiri/kanan)
+          if (id.includes('kiri')) return { ...p.props, onLine: this.robot.lineL };
+          if (id.includes('kanan')) return { ...p.props, onLine: this.robot.lineR };
+          const irs = [...this.parts.values()].filter((x) => x.type === 'ir').map((x) => x.id);
+          if (irs.length >= 2) return { ...p.props, onLine: irs[0] === id ? this.robot.lineL : this.robot.lineR };
+          return { ...p.props, onLine: this.robot.lineL || this.robot.lineR };
         }
         return p.props;
       },
@@ -278,6 +286,15 @@ export class SimulationSession {
 
   setArena(enabled: boolean) {
     this.robot.arena = enabled;
+    if (enabled) this.robot.track = false;
+    this.robot.reset();
+  }
+
+  /** dunia robot virtual: 'arena' (rintangan), 'track' (garis oval), atau tanpa dunia; walls = pagar lapangan */
+  setWorld(world: 'arena' | 'track' | null, opts?: { walls?: boolean }) {
+    this.robot.arena = world === 'arena';
+    this.robot.track = world === 'track';
+    this.robot.walls = !!opts?.walls;
     this.robot.reset();
   }
 
