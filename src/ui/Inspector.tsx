@@ -1,0 +1,521 @@
+// Kartu komponen terpilih: kendali masukan (kenop, jarak, suhu…), sambungan, aksi.
+import { useEffect, useRef, useState } from 'react';
+import { CATALOG, LED_COLORS, SERVO_KINDS, isMcu, pinKey } from '../lab/catalog';
+import { endLabel } from '../lab/labels';
+import { useLab, type PartInst } from '../lab/store';
+import { OUTPUT } from '../sim/arduino';
+import { robot } from '../sim/robot';
+import { live, sim } from '../sim/sim';
+import { IcClose, IcRotate, IcTrash, PartIcon } from './icons';
+
+/** baca nilai langsung (di luar React) beberapa kali per detik */
+function useLive<T>(get: () => T, ms = 110): T {
+  const ref = useRef(get);
+  ref.current = get;
+  const [v, set] = useState(get);
+  useEffect(() => {
+    const t = setInterval(() => {
+      const n = ref.current();
+      set((p) => (Object.is(p, n) ? p : n));
+    }, ms);
+    return () => clearInterval(t);
+  }, [ms]);
+  return v;
+}
+
+function Slider({
+  label, value, min, max, step = 1, unit, onChange, disabled,
+}: {
+  label: string; value: number; min: number; max: number; step?: number; unit: string; onChange: (v: number) => void; disabled?: boolean;
+}) {
+  return (
+    <label className={`ctl ${disabled ? 'off' : ''}`}>
+      <span className="ctl-top">
+        <span>{label}</span>
+        <output>{value}{unit}</output>
+      </span>
+      <input type="range" min={min} max={max} step={step} value={value} disabled={disabled} onChange={(e) => onChange(+e.target.value)} />
+    </label>
+  );
+}
+
+const ESP32_ROW1 = [15, 2, 4, 16, 17, 5, 18, 19, 21, 3, 1, 22, 23];
+const ESP32_ROW2 = [13, 12, 14, 27, 26, 25, 33, 32, 35, 34, 39, 36];
+const ESP32_ALL = [...ESP32_ROW1, ...ESP32_ROW2];
+
+function PinMonitor({ kind = 'uno' }: { kind?: 'uno' | 'esp32' }) {
+  const pins = kind === 'esp32' ? ESP32_ALL : Array.from({ length: 20 }, (_, i) => i);
+  const sig = useLive(() => {
+    const b = sim.rt.board;
+    let s = '';
+    for (const p of pins) {
+      if (!live.running || !b.touched[p]) { s += '.'; continue; }
+      if (b.mode[p] === OUTPUT) s += b.pwm[p] ? 'p' : b.level[p] > 0.5 ? 'H' : 'L';
+      else s += sim.circuit.digitalIn(p) ? 'I' : 'i';
+    }
+    return s;
+  }, 140);
+  const idxMap = kind === 'esp32' ? new Map(pins.map((p, i) => [p, i])) : null;
+  const cell = (p: number) => {
+    const c = sig[idxMap ? idxMap.get(p)! : p];
+    const cls = c === '.' ? '' : c === 'H' ? 'out hi' : c === 'L' ? 'out' : c === 'p' ? 'out pwm' : c === 'I' ? 'in hi' : 'in';
+    const lbl = kind === 'esp32'
+      ? (p === 36 ? 'VP' : p === 39 ? 'VN' : `${p}`)
+      : (p >= 14 ? `A${p - 14}` : `${p}`);
+    return (
+      <span key={p} className={`pm ${cls}`} title={c === '.' ? 'tidak dipakai' : c === 'p' ? 'OUTPUT · PWM' : c === 'H' ? 'OUTPUT · HIGH' : c === 'L' ? 'OUTPUT · LOW' : c === 'I' ? 'INPUT · HIGH' : 'INPUT · LOW'}>
+        <i />
+        {lbl}
+      </span>
+    );
+  };
+  return (
+    <div className="pinmon">
+      {kind === 'esp32' ? (
+        <>
+          <div className="pm-row">{ESP32_ROW1.map((p) => cell(p))}</div>
+          <div className="pm-row">{ESP32_ROW2.map((p) => cell(p))}</div>
+        </>
+      ) : (
+        <>
+          <div className="pm-row">{Array.from({ length: 14 }, (_, i) => cell(13 - i))}</div>
+          <div className="pm-row">{Array.from({ length: 6 }, (_, i) => cell(14 + i))}</div>
+        </>
+      )}
+      <div className="pm-key">
+        <span className="pm out hi"><i />keluaran</span>
+        <span className="pm in hi"><i />masukan</span>
+        <span className="pm out pwm"><i />PWM</span>
+      </div>
+    </div>
+  );
+}
+
+function WifiMonitor() {
+  useLive(() => {
+    const w = sim.rt.board.wifi;
+    const st = !live.running ? 'off' : w.status === 3 ? 'on' : w.connectAt >= 0 ? 'wait' : 'off';
+    return `${st}|${w.ssid}|${w.ip}|${w.rssi}|${w.txCount}|${w.lastPayload}`;
+  }, 160);
+  const w = sim.rt.board.wifi;
+  const st = !live.running ? 'off' : w.status === 3 ? 'on' : w.connectAt >= 0 ? 'wait' : 'off';
+  const label = st === 'on' ? 'Terhubung' : st === 'wait' ? 'Menghubungkan…' : 'Putus';
+  return (
+    <div className="wifimon">
+      <div className="wifi-top">
+        <span className={`wifi-dot ${st}`} />
+        <b>WiFi · {label}</b>
+        <span className="wifi-tx">{w.txCount} TX</span>
+      </div>
+      <div className="wifi-grid">
+        <span>SSID</span><b>{w.ssid || '—'}</b>
+        <span>IP</span><b>{st === 'on' ? w.ip : '0.0.0.0'}</b>
+        <span>RSSI</span><b>{st === 'on' ? `${w.rssi} dBm` : '—'}</b>
+      </div>
+      {w.lastPayload && <code className="wifi-payload" title={w.lastPayload}>{w.lastPayload}</code>}
+    </div>
+  );
+}
+
+const KEYPAD_KEYS = [
+  '1', '2', '3', 'A',
+  '4', '5', '6', 'B',
+  '7', '8', '9', 'C',
+  '*', '0', '#', 'D',
+];
+
+function Controls({ part }: { part: PartInst }) {
+  const set = (k: string, v: any) => useLab.getState().setProp(part.id, k, v);
+  const usb = useLab((s) => s.usb);
+  const hasEsp32 = useLab((s) => Object.values(s.parts).some((p) => p.type === 'esp32'));
+  const pirPulseRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (pirPulseRef.current) clearTimeout(pirPulseRef.current);
+  }, []);
+  const o = useLive(() => {
+    const l = live.parts[part.id];
+    if (part.type === 'servo') return Math.round(l?.angle ?? 90);
+    if (part.type === 'motor') return Math.round(l?.rpm ?? 0) + (l?.weak ? 0.5 : 0);
+    if (part.type === 'ultrasonic') return robot.arena && sim.motors() ? Math.round(robot.dist) : -1;
+    if (part.type === 'relay') return l?.on ? 1 : 0;
+    if (part.type === 'pump') return l?.on ? 1 : 0;
+    if (part.type === 'soil') return Math.round(l?.moisture ?? part.props.moisture ?? 25);
+    if (part.type === 'neopixel') return Array.isArray(l?.pixels) ? l.pixels.filter((c: number) => c !== 0).length : 0;
+    return 0;
+  });
+  switch (part.type) {
+    case 'uno': {
+      return (
+        <>
+          <PinMonitor kind="uno" />
+          <button className="btn" onClick={() => useLab.getState().toggleUsb()} title="Klik untuk mencabut atau memasang kabel USB">
+            <span>{usb ? 'Cabut kabel USB' : 'Pasang kabel USB'}</span>
+          </button>
+        </>
+      );
+    }
+    case 'esp32': {
+      return (
+        <>
+          <PinMonitor kind="esp32" />
+          <WifiMonitor />
+          <button className="btn" onClick={() => useLab.getState().toggleUsb()} title="Klik untuk mencabut atau memasang kabel USB">
+            <span>{usb ? 'Cabut kabel USB' : 'Pasang kabel USB'}</span>
+          </button>
+        </>
+      );
+    }
+    case 'led':
+      return (
+        <div className="swatches" role="group" aria-label="Warna LED">
+          {Object.entries(LED_COLORS).map(([k, c]) => (
+            <button
+              key={k}
+              className={part.props.color === k ? 'on' : ''}
+              style={{ ['--c' as any]: c.hex }}
+              onClick={() => set('color', k)}
+              title={c.name}
+              aria-label={c.name}
+            />
+          ))}
+        </div>
+      );
+    case 'button':
+      return (
+        <div className="row">
+          <button
+            className={`btn press ${part.props.pressed ? 'is-down' : ''}`}
+            aria-pressed={part.props.latch ? !!part.props.pressed : undefined}
+            onPointerDown={() => set('pressed', part.props.latch ? !part.props.pressed : true)}
+            onPointerUp={() => !part.props.latch && set('pressed', false)}
+            onPointerCancel={() => !part.props.latch && part.props.pressed && set('pressed', false)}
+            onPointerLeave={() => !part.props.latch && part.props.pressed && set('pressed', false)}
+            onKeyDown={(e) => {
+              if (e.key !== ' ' && e.key !== 'Enter') return;
+              e.preventDefault();
+              if (part.props.latch) set('pressed', !part.props.pressed);
+              else if (!part.props.pressed) set('pressed', true);
+            }}
+            onKeyUp={(e) => {
+              if ((e.key === ' ' || e.key === 'Enter') && !part.props.latch) set('pressed', false);
+            }}
+          >
+            <span>{part.props.latch ? (part.props.pressed ? 'Terkunci: ditekan' : 'Klik untuk menekan') : 'Tahan untuk menekan'}</span>
+          </button>
+          <label className="check">
+            <input type="checkbox" checked={!!part.props.latch} onChange={(e) => { set('latch', e.target.checked); if (!e.target.checked) set('pressed', false); }} />
+            <span>Kunci</span>
+          </label>
+        </div>
+      );
+    case 'pot':
+      return (
+        <Slider label="Putaran kenop" unit="%" min={0} max={100} value={Math.round((part.props.value ?? 0.5) * 100)} onChange={(v) => set('value', v / 100)} />
+      );
+    case 'ultrasonic':
+      return o >= 0 ? (
+        <div className="note">Jarak dikendalikan <b>Arena</b>: {o} cm. Matikan Arena di peta lintasan untuk menggeser balok sendiri.</div>
+      ) : (
+        <Slider label="Jarak benda" unit=" cm" min={2} max={200} value={Math.round(part.props.distance)} onChange={(v) => set('distance', v)} />
+      );
+    case 'ldr':
+      return (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={!!part.props.covered} onChange={(e) => set('covered', e.target.checked)} />
+            <span>Tutup sensor dengan jari</span>
+          </label>
+          <div className="note">Terang-gelap mengikuti penggeser <b>Lampu ruang</b> di bilah atas.</div>
+        </>
+      );
+    case 'dht':
+      return (
+        <>
+          <Slider label="Suhu udara" unit=" °C" min={0} max={50} step={0.5} value={part.props.temp} onChange={(v) => set('temp', v)} />
+          <Slider label="Kelembapan" unit=" %" min={20} max={95} value={part.props.hum} onChange={(v) => set('hum', v)} />
+        </>
+      );
+    case 'servo': {
+      const kind = (part.props.kind as string) || 'arm';
+      return (
+        <>
+          <div className="meter"><span>Sudut lengan</span><b>{o}°</b></div>
+          <div className="kind-chips" role="group" aria-label="Jenis servo">
+            {Object.entries(SERVO_KINDS).map(([k, info]) => (
+              <button
+                key={k}
+                className={`chip ${kind === k ? 'on' : ''}`}
+                onClick={() => set('kind', k)}
+                title={info.desc}
+              >
+                {info.name}
+              </button>
+            ))}
+          </div>
+        </>
+      );
+    }
+    case 'motor': {
+      const rpm = Math.trunc(o);
+      const weak = o !== rpm;
+      return (
+        <>
+          <div className="meter"><span>Putaran roda</span><b>{rpm} rpm</b></div>
+          {weak && <div className="note warn">Pin Arduino tidak kuat memutar motor — pakai driver L298N.</div>}
+          <label className="check">
+            <input type="checkbox" checked={!!part.props.flip} onChange={(e) => set('flip', e.target.checked)} />
+            <span>Roda di sisi sebaliknya</span>
+          </label>
+        </>
+      );
+    }
+    case 'l298n':
+      return <div className="note">Pin ENA/ENB yang dibiarkan kosong dianggap terpasang jumper (laju penuh).</div>;
+    case 'battery':
+      return <div className="meter"><span>Tegangan</span><b>6.0 V</b></div>;
+    case 'breadboard':
+      return <div className="note">Setiap kolom 5 lubang (<b>a–e</b> atau <b>f–j</b>) terhubung vertikal. Rel <b>+</b> dan <b>−</b> terhubung horizontal.</div>;
+    case 'lcd':
+      return (
+        <div className="note">
+          Gunakan pustaka <code>#include &lt;LiquidCrystal_I2C.h&gt;</code>. Sambung{' '}
+          <b>{hasEsp32 ? 'SDA → D21' : 'SDA → A4'}</b> dan <b>{hasEsp32 ? 'SCL → D22' : 'SCL → A5'}</b>.
+        </div>
+      );
+    case 'seg7':
+      return <div className="note">Gunakan pustaka <code>#include &lt;TM1637Display.h&gt;</code> dengan <code>TM1637Display(CLK, DIO)</code>.</div>;
+    case 'oled':
+      return (
+        <div className="note">
+          Gunakan pustaka <code>#include &lt;Adafruit_SSD1306.h&gt;</code>. Sambung{' '}
+          <b>{hasEsp32 ? 'SDA → D21' : 'SDA → A4'}</b> dan <b>{hasEsp32 ? 'SCL → D22' : 'SCL → A5'}</b>.
+        </div>
+      );
+    case 'neopixel': {
+      const px: number[] = Array.isArray(live.parts[part.id]?.pixels) ? live.parts[part.id].pixels : [];
+      return (
+        <>
+          <div className="meter"><span>LED aktif</span><b>{o} / 12</b></div>
+          <div className="np-dots" aria-label="Pratinjau NeoPixel">
+            {Array.from({ length: 12 }, (_, i) => {
+              const c = live.running && live.parts[part.id]?.on ? (px[i] ?? 0) : 0;
+              const hex = c ? `#${c.toString(16).padStart(6, '0')}` : 'transparent';
+              return <i key={i} style={{ background: hex }} title={`LED ${i}`} />;
+            })}
+          </div>
+          <div className="note">Gunakan pustaka <code>#include &lt;Adafruit_NeoPixel.h&gt;</code> dengan pin sinyal <b>DIN</b>.</div>
+        </>
+      );
+    }
+    case 'keypad':
+      return (
+        <div className="keypad-grid" role="group" aria-label="Tombol Keypad 4x4">
+          {KEYPAD_KEYS.map((k) => (
+            <button
+              key={k}
+              type="button"
+              className={`kp-btn ${part.props.activeKey === k ? 'on' : ''} ${'ABCD'.includes(k) ? 'fn' : k === '*' || k === '#' ? 'sym' : ''}`}
+              onPointerDown={() => set('activeKey', k)}
+              onPointerUp={() => set('activeKey', '')}
+              onPointerLeave={() => part.props.activeKey === k && set('activeKey', '')}
+              onPointerCancel={() => part.props.activeKey === k && set('activeKey', '')}
+            >
+              {k}
+            </button>
+          ))}
+        </div>
+      );
+    case 'pir':
+      return (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={!!part.props.motion} onChange={(e) => set('motion', e.target.checked)} />
+            <span>Gerakan terdeteksi</span>
+          </label>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              set('motion', true);
+              if (pirPulseRef.current) clearTimeout(pirPulseRef.current);
+              pirPulseRef.current = setTimeout(() => set('motion', false), 2000);
+            }}
+          >
+            <span>Picu gerakan (2 dtk)</span>
+          </button>
+        </>
+      );
+    case 'relay':
+      return (
+        <>
+          <div className="meter"><span>Status sakelar</span><b>{o ? 'Aktif / Tertutup' : 'Siaga / Terbuka'}</b></div>
+          <div className="note">Terminal <b>COM</b> terhubung ke <b>NO</b> saat <b>IN</b> diberi HIGH, atau ke <b>NC</b> saat siaga.</div>
+        </>
+      );
+    case 'ir':
+      return robot.track && sim.motors() ? (
+        <div className="note">
+          Sensor dikendalikan <b>Lintasan</b>: <b>{live.parts[part.id]?.line ? 'Di atas garis hitam' : 'Di luar garis'}</b>.
+        </div>
+      ) : (
+        <label className="check">
+          <input type="checkbox" checked={!!part.props.onLine} onChange={(e) => set('onLine', e.target.checked)} />
+          <span>Di atas garis hitam</span>
+        </label>
+      );
+    case 'joystick': {
+      const jx = Number(part.props.x) || 0;
+      const jy = Number(part.props.y) || 0;
+      const updateJoy = (e: React.PointerEvent<HTMLDivElement>) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const nx = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1));
+        const ny = Math.max(-1, Math.min(1, -(((e.clientY - rect.top) / rect.height) * 2 - 1)));
+        set('x', Math.round(nx * 100) / 100);
+        set('y', Math.round(ny * 100) / 100);
+      };
+      return (
+        <>
+          <div
+            className="joy-pad"
+            role="slider"
+            aria-label="Pad joystick 2-sumbu"
+            aria-valuetext={`X ${jx.toFixed(2)}, Y ${jy.toFixed(2)}`}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              updateJoy(e);
+            }}
+            onPointerMove={(e) => {
+              if (e.buttons) updateJoy(e);
+            }}
+          >
+            <span
+              className={`joy-stick ${part.props.sw ? 'sw' : ''}`}
+              style={{ left: `${(jx * 0.5 + 0.5) * 100}%`, top: `${(-jy * 0.5 + 0.5) * 100}%` }}
+            />
+          </div>
+          <div className="joy-row">
+            <button type="button" className="btn" onClick={() => { set('x', 0); set('y', 0); }}>
+              <span>Tengah</span>
+            </button>
+            <label className="check">
+              <input type="checkbox" checked={!!part.props.sw} onChange={(e) => set('sw', e.target.checked)} />
+              <span>Tekan tombol (SW)</span>
+            </label>
+          </div>
+        </>
+      );
+    }
+    case 'soil':
+      return (
+        <>
+          <div className="meter"><span>Kelembapan tanah</span><b>{o}%</b></div>
+          <Slider
+            label="Kelembapan awal"
+            unit="%"
+            min={0}
+            max={100}
+            value={Math.round(part.props.moisture ?? 25)}
+            onChange={(v) => set('moisture', v)}
+          />
+          <div className="note">Nilai <code>analogRead()</code> tinggi saat tanah kering, dan rendah saat basah.</div>
+        </>
+      );
+    case 'pump':
+      return (
+        <>
+          <div className="meter"><span>Status pompa</span><b>{o ? 'Menyiram' : 'Berhenti'}</b></div>
+          <div className="note">Gunakan modul <b>Relay</b> untuk menyalakan pompa air agar aman dari arus berlebih.</div>
+        </>
+      );
+    default:
+      return null;
+  }
+}
+
+export function Inspector() {
+  const part = useLab((s) => (s.sel?.kind === 'part' ? s.parts[s.sel.id] : undefined));
+  const wires = useLab((s) => s.wires);
+  const parts = useLab((s) => s.parts);
+  const wireId = useLab((s) => (s.sel?.kind === 'wire' ? s.sel.id : null));
+  if (wireId) {
+    const w = wires.find((x) => x.id === wireId);
+    if (!w) return null;
+    const a = endLabel(parts, w.a);
+    const b = endLabel(parts, w.b);
+    return (
+      <section className="inspector" aria-label="Kabel terpilih">
+        <header>
+          <span className="insp-ico"><i className="wire-dot" style={{ background: w.color }} /></span>
+          <div>
+            <b>Kabel jumper</b>
+            <i>WIRE</i>
+          </div>
+          <button className="x" onClick={() => useLab.getState().select(null)} aria-label="Tutup"><IcClose size={14} /></button>
+        </header>
+        <ul className="links solo">
+          <li>
+            <span>{a.part}</span>
+            <code>{a.pin}</code>
+            <span className="arrow">→</span>
+            <span>{b.part}</span>
+            <code>{b.pin}</code>
+          </li>
+        </ul>
+        <footer>
+          <button className="btn btn-danger" onClick={() => useLab.getState().removeWire(w.id)} title="Lepas kabel (Delete)">
+            <IcTrash size={14} />
+            <span>Lepas kabel</span>
+          </button>
+        </footer>
+      </section>
+    );
+  }
+  if (!part) return null;
+  const def = CATALOG[part.type];
+  const st = useLab.getState;
+  const links = def.pins
+    .map((pin) => {
+      const k = pinKey(part.id, pin.id);
+      const others = wires.filter((w) => w.a === k || w.b === k).map((w) => endLabel(parts, w.a === k ? w.b : w.a));
+      return { pin, others };
+    })
+    .filter((l) => l.others.length > 0);
+
+  return (
+    <section className="inspector" aria-label="Komponen terpilih">
+      <header>
+        <span className="insp-ico"><PartIcon type={part.type} size={26} /></span>
+        <div>
+          <b>{def.name}</b>
+          <i>{def.code}</i>
+        </div>
+        <button className="x" onClick={() => st().select(null)} aria-label="Tutup"><IcClose size={14} /></button>
+      </header>
+      <p className="insp-desc">{def.desc}</p>
+      <div className="insp-ctl"><Controls part={part} /></div>
+      {links.length > 0 && (
+        <ul className="links">
+          {links.map(({ pin, others }) => (
+            <li key={pin.id}>
+              <code>{pin.label}</code>
+              <span className="arrow">→</span>
+              <span>{others.map((o) => `${o.part} ${o.pin}`).join(', ')}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <footer>
+        <button className="btn" onClick={() => st().rotatePart(part.id)} title="Putar 90° (R)">
+          <IcRotate size={14} />
+          <span>Putar</span>
+        </button>
+        {!isMcu(part.type) && (
+          <button className="btn btn-danger" onClick={() => st().removePart(part.id)} title="Hapus (Delete)">
+            <IcTrash size={14} />
+            <span>Hapus</span>
+          </button>
+        )}
+      </footer>
+    </section>
+  );
+}

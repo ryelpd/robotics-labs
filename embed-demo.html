@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DEV-IO — Demo Embed SDK</title>
+    <style>
+      :root {
+        --bg: #e9ecf5;
+        --ink: #1d2350;
+        --paper: #fffaf0;
+        --accent: #ff7a1a;
+        --blue: #2b9be0;
+        --go: #2fbf71;
+        --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+        --font: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: var(--font);
+        background: var(--bg);
+        color: var(--ink);
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 10px 14px;
+        background: var(--paper);
+        border-bottom: 2px solid var(--ink);
+      }
+      header h1 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 700;
+        margin-right: auto;
+      }
+      button, select {
+        font: 600 12.5px/1 var(--font);
+        height: 32px;
+        padding: 0 11px;
+        border-radius: 7px;
+        border: 2px solid var(--ink);
+        background: #fff;
+        color: var(--ink);
+        box-shadow: 2px 2px 0 var(--ink);
+        cursor: pointer;
+      }
+      button:hover { background: #fff3c8; }
+      button.primary { background: var(--go); }
+      .slider-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font: 600 12px/1 var(--mono);
+        background: #fff;
+        border: 2px solid var(--ink);
+        border-radius: 7px;
+        padding: 0 10px;
+        height: 32px;
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: 1fr 340px;
+      }
+      #lab-host {
+        height: 100%;
+        min-height: 0;
+        background: #c3c6dd;
+      }
+      aside {
+        border-left: 2px solid var(--ink);
+        background: var(--paper);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        padding: 12px;
+        gap: 10px;
+      }
+      aside h2 {
+        margin: 0;
+        font: 700 11px/1 var(--mono);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      pre {
+        margin: 0;
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        padding: 8px;
+        border-radius: 7px;
+        border: 1.5px solid var(--ink);
+        background: #fff;
+        font: 500 11px/1.45 var(--mono);
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Host App · DEV-IO Embed SDK</h1>
+      <select id="mission">
+        <option value="stasiun-cuaca-esp32" selected>14 · Stasiun cuaca IoT (ESP32)</option>
+        <option value="halo-led">01 · Halo, LED</option>
+        <option value="termometer-lcd">12 · Termometer LCD</option>
+        <option value="robot-penghindar">10 · Robot penghindar</option>
+      </select>
+      <button id="btn-wire">Rangkai Otomatis</button>
+      <button id="btn-run" class="primary">Jalankan</button>
+      <button id="btn-stop">Hentikan</button>
+      <label class="slider-wrap">
+        <span>DHT11: <b id="temp-val">29</b>°C</span>
+        <input id="temp" type="range" min="15" max="45" step="0.5" value="29" />
+      </label>
+      <button id="btn-snap">Ambil Snapshot</button>
+    </header>
+    <main>
+      <div id="lab-host"></div>
+      <aside>
+        <h2>Serial &amp; WiFi Telemetry</h2>
+        <pre id="telemetry">Menunggu iframe siap...</pre>
+        <h2>Snapshot JSON</h2>
+        <pre id="snapshot">{}</pre>
+      </aside>
+    </main>
+    <script type="module">
+      import { mountRoboticsLab } from '/src/embed/index.ts';
+
+      const telemetryEl = document.getElementById('telemetry');
+      const snapshotEl = document.getElementById('snapshot');
+      const tempVal = document.getElementById('temp-val');
+
+      const appendTelemetry = (line) => {
+        telemetryEl.textContent = (telemetryEl.textContent + '\n' + line).slice(-6000);
+        telemetryEl.scrollTop = telemetryEl.scrollHeight;
+      };
+
+      const lab = await mountRoboticsLab(document.getElementById('lab-host'), {
+        mission: 'stasiun-cuaca-esp32',
+        ui: 'compact',
+        autoWire: true,
+        autoRun: false,
+      });
+
+      telemetryEl.textContent = 'Embed siap (stasiun-cuaca-esp32, mode compact).';
+
+      lab.on('runningChange', ({ running }) => appendTelemetry(`[status] running=${running}`));
+      lab.on('serial', ({ text }) => appendTelemetry(`[serial] ${text.trimEnd()}`));
+      lab.on('wifiTx', (info) => appendTelemetry(`[wifiTx #${info.count}] ${info.url} ${info.payload}`));
+      lab.on('error', (err) => {
+        if (err) appendTelemetry(`[error L${err.line}] ${err.msg}`);
+      });
+
+      document.getElementById('mission').addEventListener('change', (e) => {
+        lab.loadMission(e.target.value);
+      });
+      document.getElementById('btn-wire').addEventListener('click', () => lab.autoWire());
+      document.getElementById('btn-run').addEventListener('click', () => lab.start());
+      document.getElementById('btn-stop').addEventListener('click', () => lab.stop());
+      document.getElementById('temp').addEventListener('input', (e) => {
+        const v = Number(e.target.value);
+        tempVal.textContent = String(v);
+        lab.setProp('dht', 'temp', v);
+      });
+      document.getElementById('btn-snap').addEventListener('click', async () => {
+        const snap = await lab.getSnapshot();
+        snapshotEl.textContent = JSON.stringify(snap, null, 2);
+      });
+    </script>
+  </body>
+</html>

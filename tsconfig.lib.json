@@ -1,0 +1,27 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "allowImportingTsExtensions": false,
+    "outDir": "dist-lib/types",
+    "rootDir": "src",
+    "types": []
+  },
+  "include": [
+    "src/core/**/*",
+    "src/embed/index.ts",
+    "src/embed/client.ts",
+    "src/embed/protocol.ts",
+    "src/lab/catalog.ts",
+    "src/lab/geometry.ts",
+    "src/lab/missions.ts",
+    "src/sim/arduino.ts",
+    "src/sim/circuit.ts",
+    "src/sim/interp.ts",
+    "src/sim/lexer.ts",
+    "src/sim/parser.ts",
+    "src/sim/robot.ts"
+  ]
+}

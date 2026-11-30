@@ -1,0 +1,350 @@
+// Pengendali simulasi: kompilasi sketsa, jalankan per frame, hubungkan ke rangkaian & UI.
+import { useLab } from '../lab/store';
+import { INPUT_PULLUP, OUTPUT, Runtime, WL_CONNECTED, makeHost, type BoardKind } from './arduino';
+import { audio } from './audio';
+import { Circuit } from './circuit';
+import { compile, Interp } from './interp';
+import { SketchError } from './lexer';
+import { resetRobot, robot, stepRobot } from './robot';
+import type { SimSnapshot } from '../core/session';
+
+/** Keadaan langsung yang dibaca model 3D tiap frame (di luar React). */
+export const live = {
+  running: false,
+  /** jam simulasi (µs) */
+  clock: 0,
+  /** keluaran per komponen: kecerahan, sudut, rpm, … */
+  parts: {} as Record<string, Record<string, any>>,
+  uno: { on: 0, l: 0, tx: 0, rx: 0 },
+  esp32: { on: 0, led: 0, wifi: 0, tx: 0 },
+  /** waktu (ms) ping ultrasonik terakhir per sensor */
+  pings: {} as Record<string, number>,
+  /** kecepatan simulasi relatif waktu nyata */
+  speed: 1,
+};
+
+export interface SimListener {
+  onSerial?: (text: string) => void;
+  onWifiTx?: (info: { url: string; payload: string; count: number }) => void;
+}
+
+const EMPTY: Record<string, any> = {};
+
+class Sim {
+  rt: Runtime;
+  circuit: Circuit;
+  running = false;
+  private it: Interp | null = null;
+  private gen: Generator<void, void, void> | null = null;
+  private target = 0;
+  private outBuf = '';
+  private serialBuf = '';
+  private lastFlush = 0;
+  private lastTx = 0;
+  private txUntil = 0;
+  private rxUntil = 0;
+  private lastWifiTx = 0;
+  private wifiTxUntil = 0;
+  private listeners = new Set<SimListener>();
+
+  constructor() {
+    this.rt = new Runtime(
+      null as any,
+      (s) => { this.outBuf += s; },
+      (msg) => { this.flush(); useLab.getState().pushLog('warn', msg); },
+    );
+    this.circuit = new Circuit(
+      this.rt.board,
+      (id) => {
+        const st = useLab.getState();
+        const p = st.parts[id];
+        if (!p) return EMPTY;
+        if (p.type === 'ultrasonic' && robot.arena && this.motors()) return { ...p.props, distance: robot.dist };
+        if (p.type === 'ir' && robot.track && this.motors()) {
+          if (id.includes('kiri')) return { ...p.props, onLine: robot.lineL };
+          if (id.includes('kanan')) return { ...p.props, onLine: robot.lineR };
+          const irs = st.order.filter((oid) => st.parts[oid]?.type === 'ir');
+          if (irs.length >= 2) return { ...p.props, onLine: irs[0] === id ? robot.lineL : robot.lineR };
+          return { ...p.props, onLine: robot.lineL || robot.lineR };
+        }
+        return p.props;
+      },
+      () => ({ light: useLab.getState().light }),
+      (id) => { live.pings[id] = performance.now(); },
+    );
+    this.rt.io = this.circuit;
+    this.rebuild();
+    audio.setMuted(!useLab.getState().sound);
+    useLab.subscribe((s, p) => {
+      if (s.wires !== p.wires || s.order !== p.order) this.rebuild();
+      if (s.missionId !== p.missionId) {
+        this.stop();
+        robot.track = s.missionId === 'robot-line-follower';
+        if (robot.track) robot.arena = false;
+        resetRobot();
+        live.parts = {};
+      }
+      if (s.sound !== p.sound) audio.setMuted(!s.sound);
+    });
+  }
+
+  rebuild() {
+    const s = useLab.getState();
+    this.circuit.rebuild(s.order.map((id) => s.parts[id]).filter(Boolean), s.wires);
+    for (const id of Object.keys(live.parts)) if (!s.parts[id]) delete live.parts[id];
+    audio.silence();
+  }
+
+  /** [kiri, kanan] id motor untuk robot virtual, atau null */
+  motors(): [string, string] | null {
+    const s = useLab.getState();
+    const ms = s.order.filter((id) => s.parts[id]?.type === 'motor');
+    if (ms.length < 2) return null;
+    const l = ms.includes('kiri') ? 'kiri' : ms[0];
+    const r = ms.includes('kanan') ? 'kanan' : ms.find((m) => m !== l)!;
+    return [l, r];
+  }
+
+  start(): boolean {
+    const st = useLab.getState();
+    const kind: BoardKind = st.order.some((id) => st.parts[id]?.type === 'esp32') ? 'esp32' : 'uno';
+    if (!st.usb) {
+      const mcuName = kind === 'esp32' ? 'ESP32' : 'Arduino';
+      st.showToast('warn', `Kabel USB belum terpasang — klik colokan USB di ${mcuName} untuk menyambungkannya.`);
+      st.setRunning(false);
+      return false;
+    }
+    audio.resume();
+    if (this.running) this.halt();
+    this.rt.reset(kind);
+    const host = makeHost(this.rt);
+    let prog;
+    try {
+      prog = compile(st.code, host);
+    } catch (e) {
+      if (e instanceof SketchError) {
+        st.setError({ line: e.line, msg: e.message });
+        st.pushLog('err', `Sketsa gagal dikompilasi — baris ${e.line}: ${e.message}`);
+        st.showToast('err', `Baris ${e.line}: ${e.message}`);
+        st.setTab('code');
+        st.setRunning(false);
+        return false;
+      }
+      throw e;
+    }
+    st.setError(null);
+    const { errors, warnings } = this.circuit.check();
+    if (errors.length) {
+      for (const m of errors) st.pushLog('err', m);
+      st.showToast('err', errors[0]);
+      st.setRunning(false);
+      return false;
+    }
+    st.clearLog();
+    st.pushLog('sys', 'Sketsa terunggah · daya menyala');
+    for (const m of warnings) st.pushLog('warn', m);
+    if (warnings.length) st.showToast('warn', warnings[0]);
+    else st.dismissToast();
+
+    this.it = new Interp(prog, host);
+    this.gen = this.it.main();
+    this.target = 0;
+    this.outBuf = '';
+    this.serialBuf = '';
+    this.lastTx = 0;
+    this.lastWifiTx = 0;
+    this.wifiTxUntil = 0;
+    this.circuit.powered = true;
+    this.running = true;
+    live.running = true;
+    live.clock = 0;
+    resetRobot();
+    st.setRunning(true);
+    return true;
+  }
+
+  private halt() {
+    this.flush();
+    this.running = false;
+    this.it = null;
+    this.gen = null;
+    this.circuit.powered = false;
+    this.rt.board.reset();
+    live.running = false;
+    audio.silence();
+  }
+
+  stop() {
+    if (!this.running) return;
+    this.halt();
+    const st = useLab.getState();
+    st.pushLog('sys', 'Daya dimatikan');
+    st.setRunning(false);
+  }
+
+  toggle() {
+    if (this.running) this.stop();
+    else this.start();
+  }
+
+  /** kirim teks ke Serial (seperti kotak masukan Serial Monitor) */
+  send(text: string) {
+    if (!this.running) return;
+    this.flush();
+    this.rt.feed(text);
+    this.rxUntil = performance.now() + 70;
+    useLab.getState().pushLog('sys', `» ${text.replace(/\n/g, '⏎')}`);
+  }
+
+  subscribe(listener: SimListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  snapshot(): SimSnapshot {
+    const st = useLab.getState();
+    const b = this.rt.board;
+    const parts: Record<string, Record<string, any>> = {};
+    for (const [k, v] of Object.entries(live.parts)) parts[k] = { ...v };
+    return {
+      missionId: st.missionId,
+      running: this.running,
+      clockUs: live.clock,
+      boardKind: b.kind,
+      board: {
+        uno: { ...live.uno },
+        esp32: { ...live.esp32 },
+        lcd: {
+          on: b.lcd.on,
+          backlight: b.lcd.backlight,
+          rows: [b.lcd.rows[0], b.lcd.rows[1]],
+        },
+        wifi: {
+          status: b.wifi.status,
+          ssid: b.wifi.ssid,
+          ip: b.wifi.ip,
+          rssi: b.wifi.rssi,
+          txCount: b.wifi.txCount,
+          lastUrl: b.wifi.lastUrl,
+          lastPayload: b.wifi.lastPayload,
+        },
+      },
+      parts,
+      robot: this.motors() ? robot.snapshot() : null,
+      stepsDone: [...st.stepsDone],
+      serial: this.serialBuf + this.outBuf,
+      warnings: st.log.filter((l) => l.kind === 'warn').map((l) => l.text),
+    };
+  }
+
+  private flush() {
+    if (!this.outBuf) return;
+    const s = this.outBuf;
+    this.outBuf = '';
+    this.serialBuf += s;
+    useLab.getState().pushLog('out', s);
+    for (const l of this.listeners) l.onSerial?.(s);
+  }
+
+  private fail(e: unknown) {
+    const st = useLab.getState();
+    this.halt();
+    if (e instanceof SketchError) {
+      st.setError({ line: e.line, msg: e.message });
+      st.pushLog('err', `Sketsa berhenti — baris ${e.line}: ${e.message}`);
+      st.showToast('err', `Baris ${e.line}: ${e.message}`);
+    } else {
+      console.error(e);
+      st.pushLog('err', `Simulator mengalami galat: ${(e as Error)?.message ?? e}`);
+    }
+    st.setRunning(false);
+  }
+
+  /** dipanggil sekali per frame render; dt dalam detik */
+  frame(dt: number) {
+    if (this.running && (!useLab.getState().running || !useLab.getState().usb)) {
+      this.halt();
+    }
+    const now = performance.now();
+    const step = Math.min(dt, 0.05);
+    if (this.running && this.it && this.gen) {
+      const it = this.it;
+      const t0 = this.target;
+      this.target += step * 1e6;
+      it.deadline = this.target;
+      try {
+        while (it.clock < this.target) {
+          it.budget = 4000;
+          if (this.gen.next().done) break;
+          if (performance.now() - now > 9) {
+            // sketsa terlalu berat untuk waktu nyata: perlambat jam simulasi
+            if (it.clock < this.target) this.target = Math.max(it.clock, t0 + 1);
+            break;
+          }
+        }
+      } catch (e) {
+        this.fail(e);
+      }
+      if (this.running) {
+        this.rt.board.frame(t0, this.target);
+        live.clock = this.target;
+        live.speed = (this.target - t0) / (step * 1e6);
+      }
+    }
+
+    this.circuit.update(step, live.parts);
+
+    const b = this.rt.board;
+    const s = useLab.getState();
+    if (this.running) {
+      if (this.rt.txCount !== this.lastTx) {
+        this.lastTx = this.rt.txCount;
+        this.txUntil = now + 45;
+      }
+      if (b.wifi.txCount !== this.lastWifiTx) {
+        this.lastWifiTx = b.wifi.txCount;
+        this.wifiTxUntil = now + 140;
+        const info = { url: b.wifi.lastUrl, payload: b.wifi.lastPayload, count: b.wifi.txCount };
+        for (const l of this.listeners) l.onWifiTx?.(info);
+      }
+      live.uno.on = 1;
+      live.uno.l = b.mode[13] === OUTPUT ? b.avg[13] : b.mode[13] === INPUT_PULLUP ? 0.03 : 0;
+      live.uno.tx = now < this.txUntil ? 1 : 0;
+      live.uno.rx = now < this.rxUntil ? 1 : 0;
+      live.esp32.on = 1;
+      live.esp32.led = b.mode[2] === OUTPUT ? b.avg[2] : b.mode[2] === INPUT_PULLUP ? 0.03 : 0;
+      live.esp32.wifi = b.wifi.status === WL_CONNECTED ? 1 : b.wifi.connectAt >= 0 ? 0.5 : 0;
+      live.esp32.tx = now < this.wifiTxUntil ? 1 : 0;
+    } else {
+      live.uno.on = 0;
+      live.uno.l = 0;
+      live.uno.tx = 0;
+      live.uno.rx = 0;
+      live.esp32.on = 0;
+      live.esp32.led = 0;
+      live.esp32.wifi = 0;
+      live.esp32.tx = 0;
+    }
+
+    // suara buzzer
+    for (const id of s.order) {
+      const p = s.parts[id];
+      if (p?.type !== 'buzzer') continue;
+      const o = live.parts[id];
+      audio.set(id, o?.hz ?? 0, this.running ? o?.vol ?? 0 : 0);
+    }
+
+    // robot virtual
+    const ms = this.motors();
+    if (ms) stepRobot(step, live.parts[ms[0]]?.rpm ?? 0, live.parts[ms[1]]?.rpm ?? 0);
+
+    if (this.outBuf && now - this.lastFlush > 90) {
+      this.lastFlush = now;
+      this.flush();
+    }
+  }
+}
+
+export const sim = new Sim();

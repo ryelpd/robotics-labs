@@ -1,0 +1,520 @@
+// Keadaan meja kerja (zustand): komponen, kabel, pilihan, kode, log.
+import { create } from 'zustand';
+import type { EmbedUiConfig } from '../embed/protocol';
+import { CATALOG, findPin, isMcu, pinKey, type PartType, type PinDef } from './catalog';
+import { clampToBench, footprint, overlap, type Rect } from './geometry';
+import { MISSIONS, missionById, type Mission } from './missions';
+
+export interface PartInst {
+  id: string;
+  type: PartType;
+  x: number;
+  z: number;
+  /** derajat, kelipatan 90 */
+  rot: number;
+  props: Record<string, any>;
+}
+
+export interface Wire {
+  id: string;
+  a: string;
+  b: string;
+  color: string;
+}
+
+export type Sel = { kind: 'part' | 'wire'; id: string } | null;
+export type Tab = 'steps' | 'code' | 'serial';
+export type LogKind = 'out' | 'sys' | 'warn' | 'err';
+
+export interface LogLine {
+  id: number;
+  kind: LogKind;
+  text: string;
+}
+
+export interface Toast {
+  id: number;
+  kind: 'err' | 'warn' | 'ok';
+  text: string;
+}
+
+export const WIRE = {
+  red: '#d3212b',
+  black: '#19191b',
+  yellow: '#f2c21c',
+  green: '#1c9a49',
+  blue: '#1b62cf',
+  orange: '#ee7b18',
+  white: '#e9e6dd',
+  purple: '#7a49c6',
+};
+const SIGNAL_COLORS = [WIRE.yellow, WIRE.green, WIRE.blue, WIRE.orange, WIRE.white, WIRE.purple];
+
+export function splitKey(key: string): [string, string] {
+  const i = key.indexOf('.');
+  return [key.slice(0, i), key.slice(i + 1)];
+}
+
+export function pinOf(parts: Record<string, PartInst>, key: string): { part: PartInst; pin: PinDef } | null {
+  const [pid, pinId] = splitKey(key);
+  const part = parts[pid];
+  if (!part) return null;
+  const pin = findPin(part.type, pinId);
+  return pin ? { part, pin } : null;
+}
+
+function wireColor(parts: Record<string, PartInst>, wires: Wire[], a: string, b: string): string {
+  const pa = pinOf(parts, a)?.pin;
+  const pb = pinOf(parts, b)?.pin;
+  const ends = [pa, pb].filter(Boolean) as PinDef[];
+  if (ends.some((p) => p.role === 'gnd')) return WIRE.black;
+  if (ends.some((p) => p.role === 'power')) return WIRE.red;
+  if (ends.some((p) => p.id === 'A')) return WIRE.red;
+  if (ends.some((p) => p.id === 'B')) return WIRE.black;
+  let best = SIGNAL_COLORS[0];
+  let bestN = Infinity;
+  for (const c of SIGNAL_COLORS) {
+    const n = wires.filter((w) => w.color === c).length;
+    if (n < bestN) { best = c; bestN = n; }
+  }
+  return best;
+}
+
+function freeSpot(type: PartType, parts: Record<string, PartInst>): { x: number; z: number } {
+  const rects: Rect[] = Object.values(parts).map((p) => footprint(p.type, p, 6));
+  const cands: [number, number][] = [];
+  for (let z = -160; z <= 170; z += 14) for (let x = -250; x <= 260; x += 14) cands.push([x, z]);
+  const ax = 60;
+  const az = 40;
+  cands.sort((p, q) => Math.hypot(p[0] - ax, p[1] - az) - Math.hypot(q[0] - ax, q[1] - az));
+  for (const [x, z] of cands) {
+    const r = footprint(type, { x, z, rot: 0 }, 2);
+    if (!rects.some((o) => overlap(r, o))) return { x, z };
+  }
+  return { x: ax, z: az };
+}
+
+let seq = 1;
+const nextId = () => seq++;
+
+interface LabState {
+  screen: 'landing' | 'lab';
+  missionId: string;
+  customMission: Mission | null;
+  embed: EmbedUiConfig;
+  parts: Record<string, PartInst>;
+  order: string[];
+  wires: Wire[];
+  sel: Sel;
+  /** pin pertama yang sudah diklik saat memasang kabel */
+  pending: string | null;
+  hover: string | null;
+  /** pin yang disorot tombol "Tunjukkan" */
+  flash: string[];
+  /** dua pin langkah panduan saat ini (kosong bila selesai / meja bebas) */
+  guide: string[];
+  /** status tiap langkah pengkabelan misi */
+  stepsDone: boolean[];
+  code: string;
+  /** kode hasil suntingan per misi */
+  codes: Record<string, string>;
+  error: { line: number; msg: string } | null;
+  running: boolean;
+  /** kode berubah sejak terakhir dijalankan */
+  stale: boolean;
+  log: LogLine[];
+  toast: Toast | null;
+  tab: Tab;
+  sound: boolean;
+  /** terang lampu ruang 0..1 */
+  light: number;
+  view: 'iso' | 'top';
+  /** naik tiap kali kamera perlu membingkai ulang */
+  frameNonce: number;
+  /** bila diisi, kamera membingkai pin-pin ini saja */
+  frameKeys: string[] | null;
+  missionsOpen: boolean;
+
+  enterLab(missionId?: string): void;
+  goLanding(): void;
+  loadMission(id: string): void;
+  loadCustomMission(mission: Mission): void;
+  setEmbed(cfg: Partial<EmbedUiConfig>): void;
+  addPart(type: PartType): void;
+  removePart(id: string): void;
+  movePart(id: string, x: number, z: number): void;
+  rotatePart(id: string): void;
+  setProp(id: string, key: string, value: any): void;
+  clickPin(key: string): void;
+  addWire(a: string, b: string): void;
+  removeWire(id: string): void;
+  clearWires(): void;
+  clearBench(): void;
+  select(sel: Sel): void;
+  setHover(key: string | null): void;
+  setPending(key: string | null): void;
+  setFlash(keys: string[]): void;
+  setCode(code: string): void;
+  resetCode(): void;
+  setError(e: { line: number; msg: string } | null): void;
+  setRunning(r: boolean): void;
+  pushLog(kind: LogKind, text: string): void;
+  clearLog(): void;
+  showToast(kind: Toast['kind'], text: string): void;
+  dismissToast(): void;
+  setTab(t: Tab): void;
+  toggleSound(): void;
+  setLight(v: number): void;
+  setView(v: 'iso' | 'top'): void;
+  reframe(keys?: string[] | null): void;
+  setMissionsOpen(o: boolean): void;
+  usb: boolean;
+  toggleUsb(): void;
+  railMin: boolean;
+  panelMin: boolean;
+  toggleRail(): void;
+  togglePanel(): void;
+}
+
+export const getActiveMission = (s: { missionId: string; customMission: Mission | null }): Mission =>
+  s.customMission ?? missionById(s.missionId);
+
+function buildMissionData(m: Mission) {
+  const parts: Record<string, PartInst> = {};
+  const order: string[] = [];
+  for (const p of m.parts) {
+    parts[p.id] = {
+      id: p.id, type: p.type, x: p.x, z: p.z, rot: p.rot ?? 0,
+      props: { ...CATALOG[p.type].props, ...p.props },
+    };
+    order.push(p.id);
+  }
+  return { parts, order, code: m.code };
+}
+
+const first = buildMissionData(MISSIONS[0]);
+const MAX_LOG_CHARS = 24000;
+
+export const useLab = create<LabState>((set, get) => ({
+  screen: 'landing',
+  missionId: MISSIONS[0].id,
+  customMission: null,
+  embed: { active: false, ui: 'full', readonly: false, hideMissions: false },
+  parts: first.parts,
+  order: first.order,
+  wires: [],
+  sel: null,
+  pending: null,
+  hover: null,
+  flash: [],
+  guide: [],
+  stepsDone: [],
+  code: first.code,
+  codes: {},
+  error: null,
+  running: false,
+  stale: false,
+  log: [],
+  toast: null,
+  tab: 'steps',
+  sound: true,
+  light: 1,
+  view: 'iso',
+  frameNonce: 0,
+  frameKeys: null,
+  missionsOpen: false,
+  usb: true,
+  railMin: false,
+  panelMin: false,
+
+  toggleRail() {
+    set({ railMin: !get().railMin });
+  },
+  togglePanel() {
+    set({ panelMin: !get().panelMin });
+  },
+
+  toggleUsb() {
+    const s = get();
+    const next = !s.usb;
+    const mcu = Object.values(s.parts).find((p) => isMcu(p.type));
+    const mcuName = mcu ? CATALOG[mcu.type].name : 'Arduino Uno';
+    set({
+      usb: next,
+      running: next ? s.running : false,
+    });
+    get().showToast(next ? 'ok' : 'warn', next ? `Kabel USB terpasang ke ${mcuName}.` : `Kabel USB dicabut — daya ${mcuName} mati.`);
+  },
+
+  enterLab(missionId) {
+    const s = get();
+    if (missionId && (missionId !== s.missionId || s.customMission !== null)) {
+      s.loadMission(missionId);
+    }
+    set({ screen: 'lab' });
+  },
+
+  goLanding() {
+    set({ running: false, screen: 'landing' });
+  },
+
+  loadMission(id) {
+    const s = get();
+    const codes = { ...s.codes, [s.missionId]: s.code };
+    const m = buildMissionData(missionById(id));
+    set({
+      missionId: id,
+      customMission: null,
+      parts: m.parts,
+      order: m.order,
+      wires: [],
+      sel: null,
+      pending: null,
+      hover: null,
+      flash: [],
+      running: false,
+      usb: true,
+      code: codes[id] ?? m.code,
+      codes,
+      error: null,
+      stale: false,
+      log: [],
+      toast: null,
+      tab: 'steps',
+      view: 'iso',
+      frameNonce: s.frameNonce + 1,
+      frameKeys: null,
+      missionsOpen: false,
+    });
+  },
+
+  loadCustomMission(mission) {
+    const s = get();
+    const codes = { ...s.codes, [s.missionId]: s.code };
+    const m = buildMissionData(mission);
+    set({
+      missionId: mission.id,
+      customMission: mission,
+      parts: m.parts,
+      order: m.order,
+      wires: [],
+      sel: null,
+      pending: null,
+      hover: null,
+      flash: [],
+      running: false,
+      usb: true,
+      code: codes[mission.id] ?? m.code,
+      codes,
+      error: null,
+      stale: false,
+      log: [],
+      toast: null,
+      tab: 'steps',
+      view: 'iso',
+      frameNonce: s.frameNonce + 1,
+      frameKeys: null,
+      missionsOpen: false,
+    });
+  },
+
+  setEmbed(cfg) {
+    set({ embed: { ...get().embed, ...cfg } });
+  },
+
+  addPart(type) {
+    const s = get();
+    if (isMcu(type)) {
+      const same = Object.values(s.parts).find((p) => p.type === type);
+      if (same) {
+        set({ sel: { kind: 'part', id: same.id }, pending: null });
+        get().showToast('ok', `${CATALOG[type].name} sudah terpasang di meja.`);
+        return;
+      }
+      const old = Object.values(s.parts).find((p) => isMcu(p.type));
+      if (old) {
+        const parts = { ...s.parts };
+        delete parts[old.id];
+        const id = type;
+        parts[id] = { id, type, x: old.x, z: old.z, rot: old.rot, props: { ...CATALOG[type].props } };
+        set({
+          parts,
+          order: s.order.map((o) => (o === old.id ? id : o)),
+          wires: s.wires.filter((w) => splitKey(w.a)[0] !== old.id && splitKey(w.b)[0] !== old.id),
+          sel: { kind: 'part', id },
+          pending: null,
+          running: false,
+          hover: null,
+          flash: [],
+        });
+        get().showToast('ok', `Papan diganti ke ${CATALOG[type].name}.`);
+        return;
+      }
+    }
+    let n = 1;
+    while (s.parts[`${type}${n}`]) n++;
+    const id = `${type}${n}`;
+    const spot = freeSpot(type, s.parts);
+    const part: PartInst = { id, type, x: spot.x, z: spot.z, rot: 0, props: { ...CATALOG[type].props } };
+    set({ parts: { ...s.parts, [id]: part }, order: [...s.order, id], sel: { kind: 'part', id }, pending: null });
+  },
+
+  removePart(id) {
+    const s = get();
+    const part = s.parts[id];
+    if (!part || isMcu(part.type)) return;
+    const parts = { ...s.parts };
+    delete parts[id];
+    set({
+      parts,
+      order: s.order.filter((o) => o !== id),
+      wires: s.wires.filter((w) => splitKey(w.a)[0] !== id && splitKey(w.b)[0] !== id),
+      sel: null,
+      pending: null,
+      hover: null,
+      flash: [],
+    });
+  },
+
+  movePart(id, x, z) {
+    const s = get();
+    const p = s.parts[id];
+    if (!p) return;
+    const [cx, cz] = clampToBench(x, z);
+    if (cx === p.x && cz === p.z) return;
+    set({ parts: { ...s.parts, [id]: { ...p, x: cx, z: cz } } });
+  },
+
+  rotatePart(id) {
+    const s = get();
+    const p = s.parts[id];
+    if (!p) return;
+    set({ parts: { ...s.parts, [id]: { ...p, rot: (p.rot + 90) % 360 } } });
+  },
+
+  setProp(id, key, value) {
+    const s = get();
+    const p = s.parts[id];
+    if (!p || p.props[key] === value) return;
+    set({ parts: { ...s.parts, [id]: { ...p, props: { ...p.props, [key]: value } } } });
+  },
+
+  clickPin(key) {
+    const s = get();
+    if (!s.pending) {
+      set({ pending: key, sel: null });
+      return;
+    }
+    if (s.pending !== key) get().addWire(s.pending, key);
+    set({ pending: null });
+  },
+
+  addWire(a, b) {
+    const s = get();
+    if (a === b) return;
+    if (!pinOf(s.parts, a) || !pinOf(s.parts, b)) return;
+    if (s.wires.some((w) => (w.a === a && w.b === b) || (w.a === b && w.b === a))) return;
+    const wire: Wire = { id: `w${nextId()}`, a, b, color: wireColor(s.parts, s.wires, a, b) };
+    set({ wires: [...s.wires, wire] });
+  },
+
+  removeWire(id) {
+    const s = get();
+    set({ wires: s.wires.filter((w) => w.id !== id), sel: s.sel?.id === id ? null : s.sel });
+  },
+
+  clearWires() {
+    set({ wires: [], sel: null, pending: null, flash: [] });
+  },
+
+  clearBench() {
+    const s = get();
+    const parts: Record<string, PartInst> = {};
+    for (const id of s.order) if (s.parts[id] && isMcu(s.parts[id].type)) parts[id] = s.parts[id];
+    set({ parts, order: Object.keys(parts), wires: [], running: false, sel: null, pending: null, hover: null, flash: [] });
+  },
+
+  select(sel) {
+    set({ sel, pending: sel ? null : get().pending });
+  },
+  setHover(key) {
+    if (get().hover !== key) set({ hover: key });
+  },
+  setPending(key) {
+    set({ pending: key });
+  },
+  setFlash(keys) {
+    set({ flash: keys });
+  },
+
+  setCode(code) {
+    const s = get();
+    if (code === s.code) return;
+    set({ code, stale: s.running ? true : s.stale, error: null });
+  },
+  resetCode() {
+    const s = get();
+    set({ code: getActiveMission(s).code, error: null, stale: s.running });
+  },
+  setError(error) {
+    set({ error });
+  },
+  setRunning(running) {
+    set({ running, stale: false });
+  },
+
+  pushLog(kind, text) {
+    if (!text) return;
+    const log = get().log.slice();
+    const last = log[log.length - 1];
+    if (kind === 'out' && last && last.kind === 'out') {
+      log[log.length - 1] = { ...last, text: last.text + text };
+    } else {
+      log.push({ id: nextId(), kind, text });
+    }
+    // batasi ukuran total
+    let total = 0;
+    for (const l of log) total += l.text.length;
+    while (total > MAX_LOG_CHARS && log.length > 1) {
+      total -= log[0].text.length;
+      log.shift();
+    }
+    if (total > MAX_LOG_CHARS && log.length === 1) {
+      const l = log[0];
+      const cut = l.text.indexOf('\n', l.text.length - MAX_LOG_CHARS);
+      log[0] = { ...l, text: l.text.slice(cut >= 0 ? cut + 1 : l.text.length - MAX_LOG_CHARS) };
+    }
+    set({ log });
+  },
+  clearLog() {
+    set({ log: [] });
+  },
+
+  showToast(kind, text) {
+    set({ toast: { id: nextId(), kind, text } });
+  },
+  dismissToast() {
+    set({ toast: null });
+  },
+
+  setTab(tab) {
+    set({ tab });
+  },
+  toggleSound() {
+    set({ sound: !get().sound });
+  },
+  setLight(light) {
+    set({ light: Math.max(0, Math.min(1, light)) });
+  },
+  setView(view) {
+    set({ view, frameNonce: get().frameNonce + 1, frameKeys: null });
+  },
+  reframe(keys = null) {
+    set({ frameNonce: get().frameNonce + 1, frameKeys: keys });
+  },
+  setMissionsOpen(missionsOpen) {
+    set({ missionsOpen });
+  },
+}));
+
+export const partKey = pinKey;

@@ -1,0 +1,416 @@
+// Mesin simulasi headless murni TypeScript (tanpa ketergantungan React, DOM, atau Three.js).
+import { pinKey, pinsByLabel } from '../lab/catalog';
+import { missionById, type Mission, type MissionPart } from '../lab/missions';
+import {
+  INPUT_PULLUP,
+  OUTPUT,
+  Runtime,
+  WL_CONNECTED,
+  makeHost,
+  type BoardKind,
+} from '../sim/arduino';
+import { Circuit, buildNets, type PartLike, type Problems, type WireLike } from '../sim/circuit';
+import { compile, Interp } from '../sim/interp';
+import { SketchError } from '../sim/lexer';
+import { RobotSim } from '../sim/robot';
+
+export interface SimConfig {
+  missionId?: string;
+  mission?: Mission;
+  parts?: MissionPart[];
+  wires?: WireLike[];
+  code?: string;
+  light?: number;
+  autoWire?: boolean;
+  seed?: number;
+  onSerial?: (chunk: string) => void;
+  onWarn?: (msg: string) => void;
+  onWifiTx?: (info: { url: string; payload: string; count: number }) => void;
+}
+
+export interface SimSnapshot {
+  missionId: string | null;
+  running: boolean;
+  clockUs: number;
+  boardKind: BoardKind;
+  board: {
+    uno: { on: number; l: number; tx: number; rx: number };
+    esp32: { on: number; led: number; wifi: number; tx: number };
+    lcd: { on: boolean; backlight: boolean; rows: [string, string] };
+    wifi: {
+      status: number;
+      ssid: string;
+      ip: string;
+      rssi: number;
+      txCount: number;
+      lastUrl: string;
+      lastPayload: string;
+    };
+  };
+  parts: Record<string, Record<string, any>>;
+  robot: { x: number; y: number; th: number; dist: number; odo: number; hit: boolean; arena: boolean } | null;
+  stepsDone: boolean[];
+  serial: string;
+  warnings: string[];
+}
+
+export type SimStartResult =
+  | { ok: true; warnings: string[] }
+  | { ok: false; error?: { line: number; msg: string }; circuitErrors?: string[] };
+
+/** Hitung langkah pengkabelan misi yang sudah tersambung pada daftar komponen & kabel. */
+export function computeStepsDone(
+  mission: Mission,
+  parts: Record<string, PartLike> | PartLike[],
+  wires: WireLike[],
+): boolean[] {
+  if (!mission.wires.length) return [];
+  const list = Array.isArray(parts) ? parts : Object.values(parts);
+  const { netOf } = buildNets(list, wires);
+  return mission.wires.map((w) => {
+    const a = netOf.get(w.a);
+    const b = netOf.get(w.b);
+    return !!a && !!b && a === b;
+  });
+}
+
+function splitKey(key: string): [string, string] {
+  const i = key.indexOf('.');
+  return i < 0 ? [key, ''] : [key.slice(0, i), key.slice(i + 1)];
+}
+
+function pickPin(key: string, parts: Map<string, PartLike>, wires: WireLike[]): string {
+  const [pid, pinId] = splitKey(key);
+  const part = parts.get(pid);
+  if (!part) return key;
+  const cands = pinsByLabel(part.type, pinId);
+  if (cands.length <= 1) return key;
+  let best = pinKey(pid, cands[0].id);
+  let bestUsed = Infinity;
+  for (const c of cands) {
+    const k = pinKey(pid, c.id);
+    const used = wires.filter((w) => w.a === k || w.b === k).length;
+    if (used < bestUsed) {
+      bestUsed = used;
+      best = k;
+    }
+  }
+  return best;
+}
+
+export class SimulationSession {
+  readonly rt: Runtime;
+  readonly circuit: Circuit;
+  readonly robot = new RobotSim();
+
+  private config: SimConfig;
+  private mission: Mission | null = null;
+  private parts = new Map<string, PartLike>();
+  private wires: WireLike[] = [];
+  private code = '';
+  private light = 0.8;
+  private outParts: Record<string, Record<string, any>> = {};
+  private serialBuf = '';
+  private warnings: string[] = [];
+  private running = false;
+  private it: Interp | null = null;
+  private gen: Generator<void, void, void> | null = null;
+  private target = 0;
+  private lastWifiTx = 0;
+
+  constructor(config: SimConfig = {}) {
+    this.config = config;
+    if (config.light !== undefined) this.light = config.light;
+
+    this.rt = new Runtime(
+      null as any,
+      (chunk) => {
+        this.serialBuf += chunk;
+        this.config.onSerial?.(chunk);
+      },
+      (msg) => {
+        this.warnings.push(msg);
+        this.config.onWarn?.(msg);
+      },
+    );
+    if (config.seed !== undefined) this.rt.setSeed(config.seed);
+
+    this.circuit = new Circuit(
+      this.rt.board,
+      (id) => {
+        const p = this.parts.get(id);
+        if (!p) return {};
+        if (p.type === 'ultrasonic' && this.robot.arena && this.motors()) {
+          return { ...p.props, distance: this.robot.dist };
+        }
+        return p.props;
+      },
+      () => ({ light: this.light }),
+    );
+    this.rt.io = this.circuit;
+
+    if (config.mission) this.loadMission(config.mission, { autoWire: config.autoWire });
+    else if (config.missionId) this.loadMission(config.missionId, { autoWire: config.autoWire });
+
+    if (config.parts) this.setCircuit(config.parts, config.wires ?? []);
+    else if (config.wires) this.setWires(config.wires);
+
+    if (config.code !== undefined) this.setCode(config.code);
+  }
+
+  private rebuild() {
+    const list = [...this.parts.values()];
+    this.circuit.rebuild(list, this.wires);
+    for (const id of Object.keys(this.outParts)) {
+      if (!this.parts.has(id)) delete this.outParts[id];
+    }
+  }
+
+  private motors(): [string, string] | null {
+    const ms: string[] = [];
+    for (const [id, p] of this.parts) {
+      if (p.type === 'motor') ms.push(id);
+    }
+    if (ms.length < 2) return null;
+    const l = ms.includes('kiri') ? 'kiri' : ms[0];
+    const r = ms.includes('kanan') ? 'kanan' : ms.find((m) => m !== l)!;
+    return [l, r];
+  }
+
+  loadMission(idOrMission: string | Mission, opts?: { autoWire?: boolean }) {
+    this.stop();
+    const m = typeof idOrMission === 'string' ? missionById(idOrMission) : idOrMission;
+    this.mission = m;
+    this.parts.clear();
+    for (const p of m.parts) {
+      this.parts.set(p.id, { id: p.id, type: p.type, props: { ...(p.props ?? {}) } });
+    }
+    this.wires = [];
+    this.code = m.code;
+    this.outParts = {};
+    this.serialBuf = '';
+    this.warnings = [];
+    this.robot.reset();
+    this.rebuild();
+    if (opts?.autoWire) this.autoWire();
+  }
+
+  setCircuit(parts: MissionPart[], wires: WireLike[]) {
+    this.stop();
+    this.mission = null;
+    this.parts.clear();
+    for (const p of parts) {
+      this.parts.set(p.id, { id: p.id, type: p.type, props: { ...(p.props ?? {}) } });
+    }
+    this.wires = wires.map((w) => ({ a: w.a, b: w.b }));
+    this.outParts = {};
+    this.rebuild();
+  }
+
+  setWires(wires: WireLike[]) {
+    this.wires = wires.map((w) => ({ a: w.a, b: w.b }));
+    this.rebuild();
+  }
+
+  autoWire(): WireLike[] {
+    if (!this.mission) return this.wires;
+    for (;;) {
+      const done = computeStepsDone(this.mission, [...this.parts.values()], this.wires);
+      const idx = done.indexOf(false);
+      if (idx < 0) break;
+      const w = this.mission.wires[idx];
+      const a = pickPin(w.a, this.parts, this.wires);
+      const b = pickPin(w.b, this.parts, this.wires);
+      this.wires.push({ a, b });
+    }
+    this.rebuild();
+    return this.wires.map((w) => ({ a: w.a, b: w.b }));
+  }
+
+  setCode(code: string) {
+    this.code = code;
+  }
+
+  setPartProp(partId: string, key: string, value: any) {
+    const p = this.parts.get(partId);
+    if (!p) return;
+    p.props = { ...p.props, [key]: value };
+  }
+
+  setLight(v: number) {
+    this.light = Math.max(0, Math.min(1, v));
+  }
+
+  setArena(enabled: boolean) {
+    this.robot.arena = enabled;
+    this.robot.reset();
+  }
+
+  check(): Problems {
+    return this.circuit.check();
+  }
+
+  start(): SimStartResult {
+    if (this.running) this.stop();
+    const list = [...this.parts.values()];
+    const kind: BoardKind = list.some((p) => p.type === 'esp32') ? 'esp32' : 'uno';
+    this.rt.reset(kind);
+    if (this.config.seed !== undefined) this.rt.setSeed(this.config.seed);
+
+    const host = makeHost(this.rt);
+    let prog;
+    try {
+      prog = compile(this.code, host);
+    } catch (e) {
+      if (e instanceof SketchError) {
+        return { ok: false, error: { line: e.line, msg: e.message } };
+      }
+      throw e;
+    }
+
+    const { errors, warnings } = this.circuit.check();
+    if (errors.length) {
+      return { ok: false, circuitErrors: errors };
+    }
+
+    this.it = new Interp(prog, host);
+    this.gen = this.it.main();
+    this.target = 0;
+    this.serialBuf = '';
+    this.warnings = [...warnings];
+    this.lastWifiTx = 0;
+    this.circuit.powered = true;
+    this.running = true;
+    this.robot.reset();
+    return { ok: true, warnings };
+  }
+
+  step(dtSec: number, opts?: { maxWallMs?: number }) {
+    const step = Math.min(Math.max(0, dtSec), 0.05);
+    const tStart = Date.now();
+    if (this.running && this.it && this.gen) {
+      const it = this.it;
+      const t0 = this.target;
+      this.target += step * 1e6;
+      it.deadline = this.target;
+      try {
+        while (it.clock < this.target) {
+          it.budget = 4000;
+          if (this.gen.next().done) break;
+          if (opts?.maxWallMs !== undefined && Date.now() - tStart > opts.maxWallMs) {
+            if (it.clock < this.target) this.target = Math.max(it.clock, t0 + 1);
+            break;
+          }
+        }
+      } catch (e) {
+        this.stop();
+        if (e instanceof SketchError) {
+          const msg = `Baris ${e.line}: ${e.message}`;
+          this.warnings.push(msg);
+          this.config.onWarn?.(msg);
+        } else {
+          throw e;
+        }
+      }
+      if (this.running) {
+        this.rt.board.frame(t0, this.target);
+      }
+    }
+
+    this.circuit.update(step, this.outParts);
+
+    const b = this.rt.board;
+    if (this.running && b.wifi.txCount !== this.lastWifiTx) {
+      this.lastWifiTx = b.wifi.txCount;
+      this.config.onWifiTx?.({
+        url: b.wifi.lastUrl,
+        payload: b.wifi.lastPayload,
+        count: b.wifi.txCount,
+      });
+    }
+
+    const ms = this.motors();
+    if (ms) this.robot.step(step, this.outParts[ms[0]]?.rpm ?? 0, this.outParts[ms[1]]?.rpm ?? 0);
+  }
+
+  runFor(durationMs: number, opts?: { stepMs?: number; maxWallMs?: number }): SimSnapshot {
+    const stepMs = Math.max(1, opts?.stepMs ?? 16);
+    const tStart = Date.now();
+    let elapsed = 0;
+    while (elapsed < durationMs) {
+      const dtMs = Math.min(stepMs, durationMs - elapsed);
+      const remWall = opts?.maxWallMs !== undefined ? Math.max(1, opts.maxWallMs - (Date.now() - tStart)) : undefined;
+      this.step(dtMs / 1000, remWall !== undefined ? { maxWallMs: remWall } : undefined);
+      elapsed += dtMs;
+      if (opts?.maxWallMs !== undefined && Date.now() - tStart >= opts.maxWallMs) break;
+    }
+    return this.snapshot();
+  }
+
+  sendSerial(text: string) {
+    if (!this.running) return;
+    this.rt.feed(text);
+  }
+
+  stop() {
+    if (!this.running) return;
+    this.running = false;
+    this.it = null;
+    this.gen = null;
+    this.circuit.powered = false;
+    this.rt.board.reset(this.rt.board.kind);
+  }
+
+  snapshot(): SimSnapshot {
+    const b = this.rt.board;
+    const parts: Record<string, Record<string, any>> = {};
+    for (const [k, v] of Object.entries(this.outParts)) parts[k] = { ...v };
+    const stepsDone = this.mission
+      ? computeStepsDone(this.mission, [...this.parts.values()], this.wires)
+      : [];
+
+    return {
+      missionId: this.mission?.id ?? null,
+      running: this.running,
+      clockUs: this.target,
+      boardKind: b.kind,
+      board: {
+        uno: {
+          on: this.running ? 1 : 0,
+          l: this.running ? (b.mode[13] === OUTPUT ? b.avg[13] : b.mode[13] === INPUT_PULLUP ? 0.03 : 0) : 0,
+          tx: 0,
+          rx: 0,
+        },
+        esp32: {
+          on: this.running ? 1 : 0,
+          led: this.running ? (b.mode[2] === OUTPUT ? b.avg[2] : b.mode[2] === INPUT_PULLUP ? 0.03 : 0) : 0,
+          wifi: this.running ? (b.wifi.status === WL_CONNECTED ? 1 : b.wifi.connectAt >= 0 ? 0.5 : 0) : 0,
+          tx: 0,
+        },
+        lcd: {
+          on: b.lcd.on,
+          backlight: b.lcd.backlight,
+          rows: [b.lcd.rows[0], b.lcd.rows[1]],
+        },
+        wifi: {
+          status: b.wifi.status,
+          ssid: b.wifi.ssid,
+          ip: b.wifi.ip,
+          rssi: b.wifi.rssi,
+          txCount: b.wifi.txCount,
+          lastUrl: b.wifi.lastUrl,
+          lastPayload: b.wifi.lastPayload,
+        },
+      },
+      parts,
+      robot: this.motors() ? this.robot.snapshot() : null,
+      stepsDone,
+      serial: this.serialBuf,
+      warnings: [...this.warnings],
+    };
+  }
+}
+
+export function createSimulation(config?: SimConfig): SimulationSession {
+  return new SimulationSession(config);
+}

@@ -1,0 +1,107 @@
+// Protokol pesan postMessage antara aplikasi host dan iframe Lab Robotika.
+import type { SimSnapshot } from '../core/session';
+import type { Mission } from '../lab/missions';
+
+export const EMBED_CHANNEL = 'lab-robotika-embed' as const;
+
+export type EmbedUiMode = 'full' | 'compact' | 'stage';
+
+export interface EmbedUiConfig {
+  active: boolean;
+  ui: EmbedUiMode;
+  readonly: boolean;
+  hideMissions: boolean;
+}
+
+export interface EmbedCommandMap {
+  loadMission: { req: { missionId: string }; res: void };
+  loadCustomMission: { req: { mission: Mission }; res: void };
+  setCode: { req: { code: string }; res: void };
+  getCode: { req: void; res: string };
+  autoWire: { req: void; res: void };
+  clearWires: { req: void; res: void };
+  start: { req: void; res: boolean };
+  stop: { req: void; res: void };
+  sendSerial: { req: { text: string }; res: void };
+  setProp: { req: { partId: string; key: string; value: any }; res: void };
+  setLight: { req: { light: number }; res: void };
+  setView: { req: { view: 'iso' | 'top' }; res: void };
+  reframe: { req: { keys?: string[] | null }; res: void };
+  getSnapshot: { req: void; res: SimSnapshot };
+}
+
+export interface EmbedEventMap {
+  ready: { missionId: string };
+  runningChange: { running: boolean };
+  serial: { text: string };
+  stepsChange: { stepsDone: boolean[] };
+  error: { line: number; msg: string } | null;
+  wifiTx: { url: string; payload: string; count: number };
+}
+
+export interface EmbedRequestMsg<K extends keyof EmbedCommandMap = keyof EmbedCommandMap> {
+  channel: typeof EMBED_CHANNEL;
+  kind: 'req';
+  id: number;
+  cmd: K;
+  payload: EmbedCommandMap[K]['req'];
+}
+
+export type EmbedResponseMsg<K extends keyof EmbedCommandMap = keyof EmbedCommandMap> =
+  | {
+      channel: typeof EMBED_CHANNEL;
+      kind: 'res';
+      id: number;
+      ok: true;
+      result: EmbedCommandMap[K]['res'];
+    }
+  | {
+      channel: typeof EMBED_CHANNEL;
+      kind: 'res';
+      id: number;
+      ok: false;
+      error: string;
+    };
+
+export interface EmbedEventMsg<K extends keyof EmbedEventMap = keyof EmbedEventMap> {
+  channel: typeof EMBED_CHANNEL;
+  kind: 'evt';
+  event: K;
+  data: EmbedEventMap[K];
+}
+
+export interface EmbedOptions {
+  baseUrl?: string;
+  targetOrigin?: string;
+  mission?: string;
+  customMission?: Mission;
+  ui?: EmbedUiMode;
+  autoWire?: boolean;
+  autoRun?: boolean;
+  readonly?: boolean;
+  hideMissions?: boolean;
+  light?: number;
+  width?: string;
+  height?: string;
+  title?: string;
+}
+
+export interface RoboticsLabHandle {
+  iframe: HTMLIFrameElement;
+  loadMission(missionId: string): Promise<void>;
+  loadCustomMission(mission: Mission): Promise<void>;
+  setCode(code: string): Promise<void>;
+  getCode(): Promise<string>;
+  autoWire(): Promise<void>;
+  clearWires(): Promise<void>;
+  start(): Promise<boolean>;
+  stop(): Promise<void>;
+  sendSerial(text: string): Promise<void>;
+  setProp(partId: string, key: string, value: any): Promise<void>;
+  setLight(light: number): Promise<void>;
+  setView(view: 'iso' | 'top'): Promise<void>;
+  reframe(keys?: string[] | null): Promise<void>;
+  getSnapshot(): Promise<SimSnapshot>;
+  on<K extends keyof EmbedEventMap>(event: K, cb: (data: EmbedEventMap[K]) => void): () => void;
+  destroy(): void;
+}

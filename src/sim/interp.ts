@@ -1,0 +1,1134 @@
+// Resolver (tipe statis + slot variabel) dan interpreter berbasis generator.
+// Generator dipakai supaya delay()/loop tak berujung bisa dijeda tiap frame
+// tanpa membekukan browser. Jam simulasi (µs) maju lewat biaya tiap pernyataan.
+import { parse, type Node, type ProgramAst } from './parser';
+import { SketchError } from './lexer';
+
+export type RT = 'int' | 'float' | 'char' | 'bool' | 'str' | 'obj' | 'arr' | 'void' | 'fn';
+
+export interface Builtin {
+  ret: RT | 'same' | 'num';
+  fn: (a: any[], it: Interp, n: Node) => any;
+  /** bisa memajukan jam jauh (delay, pulseIn…) → jalur generator */
+  bl?: boolean;
+  argc?: [number, number];
+}
+export interface Method {
+  ret: RT | 'same';
+  fn: (self: any, a: any[], it: Interp, n: Node) => any;
+  bl?: boolean;
+  /** mengubah String di tempat: hasil ditulis balik ke variabel */
+  mut?: boolean;
+  argc?: [number, number];
+}
+export interface ClassDef {
+  header: string;
+  make: (a: any[], it: Interp) => any;
+  methods: Record<string, Method>;
+}
+export interface Host {
+  fns: Record<string, Builtin>;
+  consts: Record<string, { v: any; ty: RT }>;
+  classes: Record<string, ClassDef>;
+  objects: Record<string, { cls: string; inst: any }>;
+  warn: (msg: string, key: string) => void;
+}
+
+export interface FuncInfo {
+  name: string;
+  ret: string;
+  params: { st: string; dims: number; def?: Node }[];
+  minArgs: number;
+  nslots: number;
+  body: Node;
+  line: number;
+}
+export interface Program {
+  funcs: Map<string, FuncInfo>;
+  inits: Node[];
+  nGlobals: number;
+  includes: string[];
+}
+
+const ST_RT: Record<string, RT> = {
+  bool: 'bool', char: 'char', byte: 'int', int: 'int', uint: 'int', long: 'int', ulong: 'int',
+  float: 'float', String: 'str', obj: 'obj', void: 'void',
+};
+const ST_SIZE: Record<string, number> = {
+  bool: 1, char: 1, byte: 1, int: 2, uint: 2, long: 4, ulong: 4, float: 4, String: 6, obj: 2,
+};
+
+const STMT_US = 4;
+const LOOP_US = 2;
+const CALL_US = 6;
+
+/** Paksa nilai ke lebar tipe Arduino Uno (int = 16 bit, long = 32 bit). */
+export function coerce(st: string, v: any): any {
+  switch (st) {
+    case 'int': return (v << 16) >> 16;
+    case 'uint': return v & 0xffff;
+    case 'byte': return v & 0xff;
+    case 'char': return typeof v === 'string' ? v.charCodeAt(0) || 0 : (v << 24) >> 24;
+    case 'long': return v | 0;
+    case 'ulong': return v >>> 0;
+    case 'bool': return v ? 1 : 0;
+    case 'float': return typeof v === 'number' ? v : Number(v) || 0;
+    default: return v;
+  }
+}
+
+export function fmtFloat(v: number, digits = 2): string {
+  if (Number.isNaN(v)) return 'nan';
+  if (!Number.isFinite(v)) return v > 0 ? 'inf' : '-inf';
+  if (Math.abs(v) > 4294967040) return 'ovf';
+  return v.toFixed(Math.max(0, Math.min(10, digits | 0)));
+}
+
+export function toStr(v: any, ty: RT): string {
+  switch (ty) {
+    case 'str': return v;
+    case 'char': return String.fromCharCode(v & 0xff);
+    case 'float': return fmtFloat(v, 2);
+    default: return typeof v === 'number' ? String(v) : String(v ?? '');
+  }
+}
+
+const truthy = (v: any): boolean =>
+  typeof v === 'number' ? v !== 0 : typeof v === 'string' ? v.length > 0 : !!v;
+
+const argS = (v: any, n: Node, i: number): string => toStr(v, n.args[i]?.ty ?? 'str');
+
+const STR_METHODS: Record<string, Method> = {
+  length: { ret: 'int', fn: (s) => s.length },
+  charAt: { ret: 'char', fn: (s, a) => s.charCodeAt(a[0]) || 0 },
+  indexOf: { ret: 'int', fn: (s, a, _it, n) => s.indexOf(argS(a[0], n, 0), a[1] || 0) },
+  lastIndexOf: { ret: 'int', fn: (s, a, _it, n) => s.lastIndexOf(argS(a[0], n, 0)) },
+  substring: { ret: 'str', fn: (s, a) => (a[1] === undefined ? s.substring(a[0]) : s.substring(a[0], a[1])) },
+  toInt: { ret: 'int', fn: (s) => parseInt(s, 10) || 0 },
+  toFloat: { ret: 'float', fn: (s) => parseFloat(s) || 0 },
+  toDouble: { ret: 'float', fn: (s) => parseFloat(s) || 0 },
+  equals: { ret: 'bool', fn: (s, a) => (s === a[0] ? 1 : 0) },
+  equalsIgnoreCase: { ret: 'bool', fn: (s, a) => (s.toLowerCase() === String(a[0]).toLowerCase() ? 1 : 0) },
+  startsWith: { ret: 'bool', fn: (s, a) => (s.startsWith(a[0]) ? 1 : 0) },
+  endsWith: { ret: 'bool', fn: (s, a) => (s.endsWith(a[0]) ? 1 : 0) },
+  compareTo: { ret: 'int', fn: (s, a) => (s < a[0] ? -1 : s > a[0] ? 1 : 0) },
+  isEmpty: { ret: 'bool', fn: (s) => (s.length ? 0 : 1) },
+  c_str: { ret: 'str', fn: (s) => s },
+  trim: { ret: 'void', mut: true, fn: (s) => s.trim() },
+  toUpperCase: { ret: 'void', mut: true, fn: (s) => s.toUpperCase() },
+  toLowerCase: { ret: 'void', mut: true, fn: (s) => s.toLowerCase() },
+  concat: { ret: 'void', mut: true, fn: (s, a, _it, n) => s + argS(a[0], n, 0) },
+  replace: { ret: 'void', mut: true, fn: (s, a, _it, n) => s.split(argS(a[0], n, 0)).join(argS(a[1], n, 1)) },
+  remove: {
+    ret: 'void', mut: true,
+    fn: (s, a) => (a[1] === undefined ? s.substring(0, a[0]) : s.substring(0, a[0]) + s.substring(a[0] + a[1])),
+  },
+  setCharAt: {
+    ret: 'void', mut: true,
+    fn: (s, a) => (a[0] >= 0 && a[0] < s.length ? s.substring(0, a[0]) + String.fromCharCode(a[1] & 0xff) + s.substring(a[0] + 1) : s),
+  },
+};
+
+// ───────────────────────── Resolver ─────────────────────────
+
+interface VarInfo {
+  g: boolean;
+  idx: number;
+  st: string;
+  cls?: string;
+  dims: number;
+  isConst: boolean;
+}
+
+const isNum = (t: RT) => t === 'int' || t === 'float' || t === 'char' || t === 'bool';
+
+class Resolver {
+  scopes: Map<string, VarInfo>[] = [new Map()];
+  funcs = new Map<string, FuncInfo>();
+  nGlobals = 0;
+  nLocals = 0;
+  inFunc: FuncInfo | null = null;
+  loops = 0;
+  switches = 0;
+  staticInits: Node[] = [];
+
+  constructor(private host: Host) {}
+
+  err(msg: string, line: number): never {
+    throw new SketchError(msg, line);
+  }
+
+  run(ast: ProgramAst): Program {
+    for (const f of ast.funcs) {
+      if (this.funcs.has(f.name)) this.err(`Fungsi '${f.name}' didefinisikan lebih dari sekali`, f.line);
+      const params = f.params.map((p: Node) => ({ st: p.type.base, dims: p.dims, def: p.def }));
+      let minArgs = params.length;
+      while (minArgs > 0 && params[minArgs - 1].def) minArgs--;
+      this.funcs.set(f.name, { name: f.name, ret: f.ret.base, params, minArgs, nslots: 0, body: f.body, line: f.line });
+    }
+    for (const d of ast.decls) this.rs(d);
+    for (const f of ast.funcs) for (const p of f.params) if (p.def) this.rx(p.def);
+    for (const f of ast.funcs) this.rfunc(f);
+    for (const name of ['setup', 'loop']) {
+      const f = this.funcs.get(name);
+      if (!f) this.err(`Fungsi ${name}() tidak ditemukan — setiap sketsa butuh  void ${name}() { }`, 1);
+      if (f.params.length) this.err(`Fungsi ${name}() tidak boleh punya parameter`, f.line);
+    }
+    return {
+      funcs: this.funcs,
+      inits: [...ast.decls, ...this.staticInits],
+      nGlobals: this.nGlobals,
+      includes: ast.includes,
+    };
+  }
+
+  rfunc(f: Node) {
+    const info = this.funcs.get(f.name)!;
+    this.inFunc = info;
+    this.nLocals = 0;
+    const scope = new Map<string, VarInfo>();
+    this.scopes.push(scope);
+    for (const p of f.params) {
+      scope.set(p.name, {
+        g: false, idx: this.nLocals++, st: p.type.base, cls: p.type.cls, dims: p.dims, isConst: p.type.isConst,
+      });
+    }
+    for (const s of f.body.body) this.rs(s);
+    f.body.bl = f.body.body.some((s: Node) => s.bl);
+    this.scopes.pop();
+    info.nslots = this.nLocals;
+    this.inFunc = null;
+  }
+
+  lookup(name: string): VarInfo | undefined {
+    for (let i = this.scopes.length - 1; i >= 0; i--) {
+      const v = this.scopes[i].get(name);
+      if (v) return v;
+    }
+    return undefined;
+  }
+
+  suggest(name: string): string {
+    const low = name.toLowerCase();
+    const pool: string[] = [];
+    for (const s of this.scopes) pool.push(...s.keys());
+    pool.push(...Object.keys(this.host.consts), ...Object.keys(this.host.fns), ...Object.keys(this.host.objects), ...this.funcs.keys());
+    const hit = pool.find((p) => p.toLowerCase() === low && p !== name);
+    return hit ? ` — maksudmu '${hit}'? (huruf besar/kecil berpengaruh)` : '';
+  }
+
+  declare(d: Node, isStatic: boolean) {
+    const st: string = d.type.base;
+    if (st === 'obj' && d.init && d.init.k === 'call' && d.init.name === d.type.cls) {
+      d.ctor = d.init.args;
+      d.init = undefined;
+    }
+    for (const dim of d.dims) if (dim) this.rx(dim);
+    let bl = d.dims.some((x: Node | null) => x && x.bl);
+    if (d.init) {
+      this.rinit(d.init);
+      bl = bl || d.init.bl;
+    }
+    if (d.ctor) {
+      for (const a of d.ctor) { this.rx(a); bl = bl || a.bl; }
+    }
+    const scope = this.scopes[this.scopes.length - 1];
+    if (scope.has(d.name)) this.err(`Variabel '${d.name}' sudah dideklarasikan sebelumnya`, d.line);
+    const g = this.scopes.length === 1 || isStatic;
+    if (st === 'obj' && d.init) this.err(`Objek '${d.name}' tidak bisa diisi dengan '='`, d.line);
+    if (d.ctor && st !== 'obj') {
+      // int x(5);  → sama dengan int x = 5;
+      if (d.ctor.length === 1) d.init = d.ctor[0];
+      d.ctor = undefined;
+    }
+    const info: VarInfo = { g, idx: g ? this.nGlobals++ : this.nLocals++, st, cls: d.type.cls, dims: d.dims.length, isConst: d.type.isConst };
+    scope.set(d.name, info);
+    d.g = g;
+    d.idx = info.idx;
+    d.st = st;
+    d.cls = d.type.cls;
+    d.bl = bl;
+    if (d.init && d.init.k !== 'initlist') {
+      if (d.init.ty === 'void') this.err(`Fungsi void tidak menghasilkan nilai untuk '${d.name}'`, d.line);
+      if (st !== 'String' && d.init.ty === 'str') {
+        this.err(`Teks (String) tidak bisa disimpan ke '${d.name}' yang bertipe angka`, d.line);
+      }
+    }
+    if (st === 'String' && d.init && d.init.k !== 'initlist' && d.init.ty !== 'str') d.sconv = d.init.ty;
+    if (d.dims.length === 0 && d.init && d.init.k === 'initlist') {
+      this.err(`'${d.name}' bukan array, jadi tidak bisa diisi dengan { ... }`, d.line);
+    }
+    if (d.dims.length && d.init && d.init.k !== 'initlist') {
+      this.err(`Array '${d.name}' harus diisi dengan daftar { ... }`, d.line);
+    }
+  }
+
+  rinit(n: Node) {
+    if (n.k === 'initlist') {
+      n.bl = false;
+      for (const it of n.items) { this.rinit(it); n.bl = n.bl || it.bl; }
+    } else this.rx(n);
+  }
+
+  // ----- pernyataan -----
+  rs(s: Node) {
+    switch (s.k) {
+      case 'block':
+        this.scopes.push(new Map());
+        for (const x of s.body) this.rs(x);
+        this.scopes.pop();
+        s.bl = s.body.some((x: Node) => x.bl);
+        break;
+      case 'decl':
+        for (const d of s.decls) this.declare(d, s.isStatic && !!this.inFunc);
+        if (s.isStatic && this.inFunc) {
+          this.staticInits.push({ ...s });
+          s.k = 'empty';
+          s.bl = false;
+        } else s.bl = s.decls.some((d: Node) => d.bl);
+        break;
+      case 'expr':
+        this.rx(s.e);
+        s.bl = s.e.bl;
+        break;
+      case 'if':
+        this.rx(s.c);
+        this.rs(s.a);
+        if (s.b) this.rs(s.b);
+        s.bl = s.c.bl || s.a.bl || !!(s.b && s.b.bl);
+        break;
+      case 'while':
+      case 'do':
+        this.rx(s.c);
+        this.loops++;
+        this.rs(s.body);
+        this.loops--;
+        s.bl = true;
+        break;
+      case 'for':
+        this.scopes.push(new Map());
+        if (s.init) this.rs(s.init);
+        if (s.c) this.rx(s.c);
+        if (s.step) this.rx(s.step);
+        this.loops++;
+        this.rs(s.body);
+        this.loops--;
+        this.scopes.pop();
+        s.bl = true;
+        break;
+      case 'switch': {
+        this.rx(s.e);
+        let bl = s.e.bl;
+        this.scopes.push(new Map());
+        this.switches++;
+        for (const c of s.cases) {
+          if (c.test) this.rx(c.test);
+          for (const x of c.body) { this.rs(x); bl = bl || x.bl; }
+        }
+        this.switches--;
+        this.scopes.pop();
+        s.bl = bl;
+        break;
+      }
+      case 'return':
+        if (!this.inFunc) this.err("'return' hanya boleh di dalam fungsi", s.line);
+        if (s.e) this.rx(s.e);
+        s.bl = !!(s.e && s.e.bl);
+        break;
+      case 'break':
+        if (!this.loops && !this.switches) this.err("'break' hanya boleh di dalam loop atau switch", s.line);
+        s.bl = false;
+        break;
+      case 'continue':
+        if (!this.loops) this.err("'continue' hanya boleh di dalam loop", s.line);
+        s.bl = false;
+        break;
+      default:
+        s.bl = false;
+    }
+  }
+
+  binInfo(op: string, lt: RT, rt: RT, line: number): Node {
+    switch (op) {
+      case '+':
+        if (lt === 'str' || rt === 'str') return { op, m: 's', lt, rt, ty: 'str' };
+      // eslint-disable-next-line no-fallthrough
+      case '-': case '*': case '/': case '%': {
+        if (!isNum(lt) || !isNum(rt)) this.err(`Operator '${op}' tidak bisa dipakai pada nilai bertipe ini`, line);
+        const f = lt === 'float' || rt === 'float';
+        return { op, m: f ? 'f' : 'i', lt, rt, ty: f ? 'float' : 'int' };
+      }
+      case '==': case '!=': case '<': case '>': case '<=': case '>=':
+        return { op, m: 'c', lt, rt, ty: 'bool' };
+      default:
+        if (!isNum(lt) || !isNum(rt)) this.err(`Operator '${op}' hanya untuk bilangan bulat`, line);
+        return { op, m: 'i', lt, rt, ty: 'int' };
+    }
+  }
+
+  checkLvalue(t: Node, line: number) {
+    if (t.k === 'id') {
+      if (t.rk > 1) this.err(`'${t.name}' bukan variabel, nilainya tidak bisa diubah`, line);
+      if (t.isConst) this.err(`'${t.name}' dideklarasikan const, nilainya tidak bisa diubah`, line);
+      if (t.ty === 'arr') this.err(`Array '${t.name}' harus diisi per elemen, contoh ${t.name}[0] = ...`, line);
+      if (t.ty === 'obj') this.err(`Objek '${t.name}' tidak bisa diisi dengan '='`, line);
+      return;
+    }
+    if (t.k === 'index') {
+      if (t.sidx && (t.obj.k !== 'id' || t.obj.rk > 1)) this.err('Karakter String hanya bisa diubah lewat variabelnya', line);
+      if (t.ty === 'arr') this.err('Elemen ini masih berupa array; tambahkan indeks lagi', line);
+      let base = t.obj;
+      while (base.k === 'index') base = base.obj;
+      if (base.k === 'id' && base.isConst) this.err(`'${base.name}' dideklarasikan const, isinya tidak bisa diubah`, line);
+      return;
+    }
+    this.err("Sisi kiri harus berupa variabel (contoh: x = 5)", line);
+  }
+
+  // ----- ekspresi -----
+  rx(n: Node) {
+    n.bl = false;
+    switch (n.k) {
+      case 'num':
+        break;
+      case 'str':
+        n.ty = 'str';
+        break;
+      case 'id': {
+        const v = this.lookup(n.name);
+        if (v) {
+          n.rk = v.g ? 1 : 0;
+          n.idx = v.idx;
+          n.st = v.st;
+          n.cls = v.cls;
+          n.dims = v.dims;
+          n.isConst = v.isConst;
+          n.ty = v.dims > 0 ? 'arr' : ST_RT[v.st];
+          break;
+        }
+        const c = this.host.consts[n.name];
+        if (c) { n.rk = 2; n.cv = c.v; n.ty = c.ty; break; }
+        const o = this.host.objects[n.name];
+        if (o) { n.rk = 2; n.cv = o.inst; n.ty = 'obj'; n.cls = o.cls; break; }
+        const f = this.funcs.get(n.name);
+        if (f) { n.rk = 2; n.cv = f; n.ty = 'fn'; break; }
+        if (this.host.fns[n.name]) this.err(`'${n.name}' adalah fungsi — panggil dengan tanda kurung: ${n.name}(...)`, n.line);
+        this.err(`'${n.name}' belum dideklarasikan${this.suggest(n.name)}`, n.line);
+        break;
+      }
+      case 'un':
+        this.rx(n.e);
+        if (n.e.ty === 'arr' || n.e.ty === 'void') this.err(`Operator '${n.op}' tidak bisa dipakai pada nilai ini`, n.line);
+        n.ty = n.op === '&' ? n.e.ty : n.op === '!' ? 'bool' : n.op === '~' ? 'int' : n.e.ty === 'float' ? 'float' : 'int';
+        n.bl = n.e.bl;
+        break;
+      case 'bin': {
+        this.rx(n.l);
+        this.rx(n.r);
+        if (n.l.ty === 'void' || n.r.ty === 'void') this.err('Fungsi void tidak menghasilkan nilai untuk dihitung', n.line);
+        const info = this.binInfo(n.op, n.l.ty, n.r.ty, n.line);
+        n.m = info.m;
+        n.lt = info.lt;
+        n.rt = info.rt;
+        n.ty = info.ty;
+        n.bl = n.l.bl || n.r.bl;
+        break;
+      }
+      case 'and':
+      case 'or':
+        this.rx(n.l);
+        this.rx(n.r);
+        n.ty = 'bool';
+        n.bl = n.l.bl || n.r.bl;
+        break;
+      case 'assign': {
+        this.rx(n.t);
+        this.rx(n.v);
+        this.checkLvalue(n.t, n.line);
+        if (n.v.ty === 'void') this.err('Fungsi void tidak menghasilkan nilai untuk disimpan', n.line);
+        n.ty = n.t.ty;
+        n.st = n.t.st;
+        let vt: RT = n.v.ty;
+        if (n.op !== '=') {
+          n.bin = this.binInfo(n.op.slice(0, -1), n.t.ty, n.v.ty, n.line);
+          vt = n.bin.ty;
+        }
+        if (n.st === 'String' && vt !== 'str') n.sconv = vt;
+        if (n.st !== 'String' && vt === 'str') this.err('Teks (String) tidak bisa disimpan ke variabel angka', n.line);
+        n.bl = n.t.bl || n.v.bl;
+        break;
+      }
+      case 'incdec':
+        this.rx(n.t);
+        this.checkLvalue(n.t, n.line);
+        if (!isNum(n.t.ty)) this.err(`'${n.op}' hanya untuk variabel angka`, n.line);
+        n.ty = n.t.ty;
+        n.st = n.t.st;
+        n.bl = n.t.bl;
+        break;
+      case 'cond':
+        this.rx(n.c);
+        this.rx(n.a);
+        this.rx(n.b);
+        n.ty = n.a.ty === n.b.ty ? n.a.ty
+          : n.a.ty === 'str' || n.b.ty === 'str' ? 'str'
+          : n.a.ty === 'float' || n.b.ty === 'float' ? 'float' : 'int';
+        n.bl = n.c.bl || n.a.bl || n.b.bl;
+        break;
+      case 'call': {
+        let bl = false;
+        for (const a of n.args) { this.rx(a); bl = bl || a.bl; }
+        const f = this.funcs.get(n.name);
+        if (f) {
+          if (n.args.length > f.params.length || n.args.length < f.minArgs) {
+            this.err(`Fungsi ${n.name}() butuh ${f.params.length} argumen, tetapi diberi ${n.args.length}`, n.line);
+          }
+          for (let i = n.args.length; i < f.params.length; i++) n.args.push(f.params[i].def);
+          n.fn = f;
+          n.ty = ST_RT[f.ret];
+          n.bl = true;
+          break;
+        }
+        const b = this.host.fns[n.name];
+        if (!b) this.err(`Fungsi '${n.name}()' tidak dikenal${this.suggest(n.name)}`, n.line);
+        if (b.argc && (n.args.length < b.argc[0] || n.args.length > b.argc[1])) {
+          const want = b.argc[0] === b.argc[1] ? `${b.argc[0]}` : `${b.argc[0]}–${b.argc[1]}`;
+          this.err(`${n.name}() butuh ${want} argumen, tetapi diberi ${n.args.length}`, n.line);
+        }
+        n.b = b;
+        n.ty = b.ret === 'same' ? n.args[0]?.ty ?? 'int'
+          : b.ret === 'num' ? (n.args.some((a: Node) => a.ty === 'float') ? 'float' : 'int')
+          : b.ret;
+        if (n.ty === 'char' || n.ty === 'bool') n.ty = b.ret === 'same' || b.ret === 'num' ? 'int' : n.ty;
+        n.bl = bl || !!b.bl;
+        break;
+      }
+      case 'method': {
+        this.rx(n.obj);
+        let bl = n.obj.bl;
+        for (const a of n.args) { this.rx(a); bl = bl || a.bl; }
+        let m: Method | undefined;
+        if (n.obj.ty === 'str') {
+          m = STR_METHODS[n.name];
+          if (!m) this.err(`String tidak punya fungsi .${n.name}()`, n.line);
+          if (m.mut) {
+            if (n.obj.k !== 'id' || n.obj.rk > 1) this.err(`.${n.name}() hanya bisa dipanggil pada variabel String`, n.line);
+            if (n.obj.isConst) this.err(`'${n.obj.name}' const, tidak bisa diubah dengan .${n.name}()`, n.line);
+            n.wb = true;
+          }
+        } else if (n.obj.ty === 'obj') {
+          m = this.host.classes[n.obj.cls]?.methods[n.name];
+          if (!m) this.err(`${n.obj.cls} tidak punya fungsi .${n.name}()${this.suggestMethod(n.obj.cls, n.name)}`, n.line);
+        } else {
+          this.err(`.${n.name}() tidak bisa dipakai pada nilai ini`, n.line);
+        }
+        if (m.argc && (n.args.length < m.argc[0] || n.args.length > m.argc[1])) {
+          this.err(`.${n.name}() diberi ${n.args.length} argumen — jumlahnya tidak sesuai`, n.line);
+        }
+        n.m = m;
+        n.ty = m.ret === 'same' ? n.args[0]?.ty ?? 'int' : m.ret;
+        n.bl = bl || !!m.bl;
+        break;
+      }
+      case 'index':
+        this.rx(n.obj);
+        this.rx(n.idx);
+        if (n.obj.ty === 'arr') {
+          n.st = n.obj.st;
+          n.cls = n.obj.cls;
+          n.dims = n.obj.dims - 1;
+          n.ty = n.dims > 0 ? 'arr' : ST_RT[n.st];
+        } else if (n.obj.ty === 'str') {
+          n.ty = 'char';
+          n.st = 'char';
+          n.dims = 0;
+          n.sidx = true;
+        } else this.err('Tanda [ ] hanya untuk array atau String', n.line);
+        if (!isNum(n.idx.ty)) this.err('Indeks array harus berupa angka', n.line);
+        n.bl = n.obj.bl || n.idx.bl;
+        break;
+      case 'cast':
+        this.rx(n.e);
+        n.st = n.type.base;
+        n.from = n.e.ty;
+        n.ty = ST_RT[n.st] ?? 'int';
+        n.bl = n.e.bl;
+        break;
+      case 'sizeof':
+        if (n.type) {
+          n.k = 'num';
+          n.v = ST_SIZE[n.type.base] ?? 2;
+          n.ty = 'int';
+        } else {
+          this.rx(n.e);
+          n.ty = 'int';
+        }
+        break;
+      case 'comma':
+        for (const x of n.list) { this.rx(x); n.bl = n.bl || x.bl; }
+        n.ty = n.list[n.list.length - 1].ty;
+        break;
+      default:
+        this.err('Ekspresi ini tidak didukung', n.line);
+    }
+  }
+
+  suggestMethod(cls: string, name: string): string {
+    const ms = Object.keys(this.host.classes[cls]?.methods ?? {});
+    const hit = ms.find((m) => m.toLowerCase() === name.toLowerCase());
+    return hit ? ` — maksudmu .${hit}()?` : '';
+  }
+}
+
+export function compile(src: string, host: Host): Program {
+  const classes: Record<string, string> = {};
+  for (const [name, c] of Object.entries(host.classes)) if (c.header) classes[name] = c.header;
+  const ast = parse(src, classes);
+  return new Resolver(host).run(ast);
+}
+
+// ───────────────────────── Interpreter ─────────────────────────
+
+type G<T> = Generator<void, T, void>;
+
+export class Interp {
+  /** jam simulasi (µs) */
+  clock = 0;
+  /** batas jam untuk frame ini */
+  deadline = 0;
+  /** jatah iterasi sebelum wajib jeda */
+  budget = 0;
+  line = 0;
+  globals: any[];
+  frame: any[] = [];
+  ret: any = 0;
+  depth = 0;
+
+  constructor(public prog: Program, public host: Host) {
+    this.globals = new Array(prog.nGlobals).fill(0);
+  }
+
+  rte(msg: string): SketchError {
+    return new SketchError(msg, this.line);
+  }
+
+  *main(): G<void> {
+    for (const s of this.prog.inits) {
+      if (s.bl) yield* this.execG(s);
+      else this.execS(s);
+    }
+    const setup = this.prog.funcs.get('setup')!;
+    const loop = this.prog.funcs.get('loop')!;
+    yield* this.callG(setup, []);
+    for (;;) {
+      yield* this.callG(loop, []);
+      this.clock += LOOP_US;
+      if (this.clock >= this.deadline || --this.budget < 0) yield;
+    }
+  }
+
+  // ----- operator -----
+  binop(n: Node, a: any, b: any): any {
+    switch (n.op) {
+      case '+': return n.m === 's' ? toStr(a, n.lt) + toStr(b, n.rt) : a + b;
+      case '-': return a - b;
+      case '*': return a * b;
+      case '/':
+        if (n.m === 'f') return a / b;
+        if (b === 0) { this.host.warn(`Baris ${this.line}: pembagian dengan nol (hasil dianggap 0)`, 'div0'); return 0; }
+        return Math.trunc(a / b);
+      case '%':
+        if (b === 0) { this.host.warn(`Baris ${this.line}: sisa bagi dengan nol (hasil dianggap 0)`, 'mod0'); return 0; }
+        return a % b;
+      case '==': return a === b ? 1 : 0;
+      case '!=': return a !== b ? 1 : 0;
+      case '<': return a < b ? 1 : 0;
+      case '>': return a > b ? 1 : 0;
+      case '<=': return a <= b ? 1 : 0;
+      case '>=': return a >= b ? 1 : 0;
+      case '&': return a & b;
+      case '|': return a | b;
+      case '^': return a ^ b;
+      case '<<': return a << b;
+      case '>>': return a >> b;
+    }
+    throw this.rte(`Operator '${n.op}' tidak didukung`);
+  }
+
+  unop(n: Node, v: any): any {
+    switch (n.op) {
+      case '&': return v;
+      case '-': return -v;
+      case '+': return +v;
+      case '!': return truthy(v) ? 0 : 1;
+      default: return ~v;
+    }
+  }
+
+  cast(n: Node, v: any): any {
+    if (n.st === 'String') return toStr(v, n.from);
+    if (n.from === 'str') return coerce(n.st, parseFloat(v) || 0);
+    return coerce(n.st, v);
+  }
+
+  bounds(arr: any, idx: number) {
+    if (!Array.isArray(arr)) throw this.rte('Nilai ini bukan array');
+    if (!(idx >= 0 && idx < arr.length)) {
+      throw this.rte(`Indeks array di luar batas: indeks ${idx}, padahal ukuran array ${arr.length} (indeks 0–${arr.length - 1})`);
+    }
+  }
+
+  loadIndex(n: Node, arr: any, idx: number): any {
+    idx = idx | 0;
+    if (n.sidx) return idx >= 0 && idx < arr.length ? arr.charCodeAt(idx) : 0;
+    this.bounds(arr, idx);
+    return arr[idx];
+  }
+
+  setVar(t: Node, v: any) {
+    if (t.rk === 0) this.frame[t.idx] = v;
+    else this.globals[t.idx] = v;
+  }
+
+  /** simpan ke target assignment (id atau index), kembalikan nilai tersimpan */
+  store(n: Node, arr: any, idx: number, v: any): any {
+    const t = n.t;
+    if (t.k === 'id') {
+      if (n.bin) v = this.binop(n.bin, t.rk === 0 ? this.frame[t.idx] : this.globals[t.idx], v);
+      v = n.sconv ? toStr(v, n.sconv) : coerce(n.st, v);
+      this.setVar(t, v);
+      return v;
+    }
+    idx = idx | 0;
+    if (t.sidx) {
+      const s: string = arr;
+      if (idx < 0 || idx >= s.length) return 0;
+      if (n.bin) v = this.binop(n.bin, s.charCodeAt(idx), v);
+      v = coerce('char', v) & 0xff;
+      this.setVar(t.obj, s.substring(0, idx) + String.fromCharCode(v) + s.substring(idx + 1));
+      return v;
+    }
+    this.bounds(arr, idx);
+    if (n.bin) v = this.binop(n.bin, arr[idx], v);
+    v = n.sconv ? toStr(v, n.sconv) : coerce(n.st, v);
+    arr[idx] = v;
+    return v;
+  }
+
+  incdec(n: Node, arr: any, idx: number): any {
+    const t = n.t;
+    const d = n.op === '++' ? 1 : -1;
+    if (t.k === 'id') {
+      const old = t.rk === 0 ? this.frame[t.idx] : this.globals[t.idx];
+      const nv = coerce(n.st, old + d);
+      this.setVar(t, nv);
+      return n.prefix ? nv : old;
+    }
+    idx = idx | 0;
+    if (t.sidx) throw this.rte('++/-- pada karakter String tidak didukung');
+    this.bounds(arr, idx);
+    const old = arr[idx];
+    const nv = coerce(n.st, old + d);
+    arr[idx] = nv;
+    return n.prefix ? nv : old;
+  }
+
+  sizeOf(n: Node): number {
+    const v = this.ev(n.e);
+    const unit = ST_SIZE[n.e.st] ?? (n.e.ty === 'float' ? 4 : 2);
+    if (Array.isArray(v)) {
+      let count = 1;
+      let a: any = v;
+      while (Array.isArray(a)) { count *= a.length; a = a[0]; }
+      return count * unit;
+    }
+    if (typeof v === 'string') return v.length + 1;
+    return unit;
+  }
+
+  callMethod(n: Node, self: any, args: any[]): any {
+    const r = n.m.fn(self, args, this, n);
+    if (n.wb) { this.setVar(n.obj, r); return undefined; }
+    return r;
+  }
+
+  // ----- evaluasi sinkron (tanpa titik jeda) -----
+  ev(n: Node): any {
+    switch (n.k) {
+      case 'num':
+      case 'str':
+        return n.v;
+      case 'id':
+        return n.rk === 0 ? this.frame[n.idx] : n.rk === 1 ? this.globals[n.idx] : n.cv;
+      case 'bin':
+        return this.binop(n, this.ev(n.l), this.ev(n.r));
+      case 'and':
+        return truthy(this.ev(n.l)) && truthy(this.ev(n.r)) ? 1 : 0;
+      case 'or':
+        return truthy(this.ev(n.l)) || truthy(this.ev(n.r)) ? 1 : 0;
+      case 'un':
+        return this.unop(n, this.ev(n.e));
+      case 'assign': {
+        if (n.t.k === 'id') return this.store(n, null, 0, this.ev(n.v));
+        const arr = this.ev(n.t.obj);
+        const idx = this.ev(n.t.idx);
+        return this.store(n, arr, idx, this.ev(n.v));
+      }
+      case 'incdec':
+        if (n.t.k === 'id') return this.incdec(n, null, 0);
+        return this.incdec(n, this.ev(n.t.obj), this.ev(n.t.idx));
+      case 'cond':
+        return truthy(this.ev(n.c)) ? this.ev(n.a) : this.ev(n.b);
+      case 'call': {
+        const a = n.args;
+        const args = new Array(a.length);
+        for (let i = 0; i < a.length; i++) args[i] = this.ev(a[i]);
+        return n.b.fn(args, this, n);
+      }
+      case 'method': {
+        const self = this.ev(n.obj);
+        const a = n.args;
+        const args = new Array(a.length);
+        for (let i = 0; i < a.length; i++) args[i] = this.ev(a[i]);
+        return this.callMethod(n, self, args);
+      }
+      case 'index':
+        return this.loadIndex(n, this.ev(n.obj), this.ev(n.idx));
+      case 'cast':
+        return this.cast(n, this.ev(n.e));
+      case 'comma': {
+        let v: any;
+        for (const x of n.list) v = this.ev(x);
+        return v;
+      }
+      case 'sizeof':
+        return this.sizeOf(n);
+    }
+    throw this.rte('Ekspresi tidak dikenal');
+  }
+
+  // ----- evaluasi generator (boleh jeda) -----
+  *evg(n: Node): G<any> {
+    if (!n.bl) return this.ev(n);
+    switch (n.k) {
+      case 'call': {
+        const a = n.args;
+        const args = new Array(a.length);
+        for (let i = 0; i < a.length; i++) args[i] = a[i].bl ? yield* this.evg(a[i]) : this.ev(a[i]);
+        if (n.fn) {
+          const r = yield* this.callG(n.fn, args);
+          this.line = n.line;
+          return r;
+        }
+        const r = n.b.fn(args, this, n);
+        if (this.clock >= this.deadline) yield;
+        return r;
+      }
+      case 'method': {
+        const self = n.obj.bl ? yield* this.evg(n.obj) : this.ev(n.obj);
+        const a = n.args;
+        const args = new Array(a.length);
+        for (let i = 0; i < a.length; i++) args[i] = a[i].bl ? yield* this.evg(a[i]) : this.ev(a[i]);
+        const r = this.callMethod(n, self, args);
+        if (this.clock >= this.deadline) yield;
+        return r;
+      }
+      case 'bin': {
+        const l = n.l.bl ? yield* this.evg(n.l) : this.ev(n.l);
+        const r = n.r.bl ? yield* this.evg(n.r) : this.ev(n.r);
+        return this.binop(n, l, r);
+      }
+      case 'and': {
+        const l = n.l.bl ? yield* this.evg(n.l) : this.ev(n.l);
+        if (!truthy(l)) return 0;
+        const r = n.r.bl ? yield* this.evg(n.r) : this.ev(n.r);
+        return truthy(r) ? 1 : 0;
+      }
+      case 'or': {
+        const l = n.l.bl ? yield* this.evg(n.l) : this.ev(n.l);
+        if (truthy(l)) return 1;
+        const r = n.r.bl ? yield* this.evg(n.r) : this.ev(n.r);
+        return truthy(r) ? 1 : 0;
+      }
+      case 'un':
+        return this.unop(n, yield* this.evg(n.e));
+      case 'assign': {
+        if (n.t.k === 'id') return this.store(n, null, 0, yield* this.evg(n.v));
+        const arr = n.t.obj.bl ? yield* this.evg(n.t.obj) : this.ev(n.t.obj);
+        const idx = n.t.idx.bl ? yield* this.evg(n.t.idx) : this.ev(n.t.idx);
+        const v = n.v.bl ? yield* this.evg(n.v) : this.ev(n.v);
+        return this.store(n, arr, idx, v);
+      }
+      case 'incdec': {
+        if (n.t.k === 'id') return this.incdec(n, null, 0);
+        const arr = n.t.obj.bl ? yield* this.evg(n.t.obj) : this.ev(n.t.obj);
+        const idx = n.t.idx.bl ? yield* this.evg(n.t.idx) : this.ev(n.t.idx);
+        return this.incdec(n, arr, idx);
+      }
+      case 'cond': {
+        const c = n.c.bl ? yield* this.evg(n.c) : this.ev(n.c);
+        const x = truthy(c) ? n.a : n.b;
+        return x.bl ? yield* this.evg(x) : this.ev(x);
+      }
+      case 'index': {
+        const arr = n.obj.bl ? yield* this.evg(n.obj) : this.ev(n.obj);
+        const idx = n.idx.bl ? yield* this.evg(n.idx) : this.ev(n.idx);
+        return this.loadIndex(n, arr, idx);
+      }
+      case 'cast':
+        return this.cast(n, yield* this.evg(n.e));
+      case 'comma': {
+        let v: any;
+        for (const x of n.list) v = x.bl ? yield* this.evg(x) : this.ev(x);
+        return v;
+      }
+    }
+    return this.ev(n);
+  }
+
+  // ----- deklarasi -----
+  evList(n: Node): any {
+    if (n.k !== 'initlist') return this.ev(n);
+    return n.items.map((x: Node) => this.evList(x));
+  }
+  *evListG(n: Node): G<any> {
+    if (n.k !== 'initlist') return n.bl ? yield* this.evg(n) : this.ev(n);
+    const out: any[] = [];
+    for (const x of n.items) out.push(yield* this.evListG(x));
+    return out;
+  }
+
+  makeArray(sizes: (number | null)[], level: number, d: Node, init: any[] | undefined): any[] {
+    let n = sizes[level];
+    if (n == null) n = init ? init.length : 0;
+    if (!(n >= 0) || n > 4096) throw this.rte(`Ukuran array '${d.name}' tidak valid (${n})`);
+    if (init && init.length > n) throw this.rte(`Array '${d.name}' berukuran ${n} tetapi diisi ${init.length} nilai`);
+    const a = new Array(n);
+    const last = level === sizes.length - 1;
+    for (let i = 0; i < n; i++) {
+      const iv = init ? init[i] : undefined;
+      if (!last) a[i] = this.makeArray(sizes, level + 1, d, Array.isArray(iv) ? iv : undefined);
+      else if (d.st === 'obj') a[i] = this.host.classes[d.cls].make([], this);
+      else if (d.st === 'String') a[i] = iv === undefined ? '' : String(iv);
+      else a[i] = coerce(d.st, iv ?? 0);
+    }
+    return a;
+  }
+
+  storeDecl(d: Node, dims: (number | null)[] | null, init: any, ctor: any[] | undefined) {
+    let val: any;
+    if (dims) {
+      if (dims[0] == null && !Array.isArray(init)) throw this.rte(`Ukuran array '${d.name}' belum ditentukan`);
+      val = this.makeArray(dims, 0, d, Array.isArray(init) ? init : undefined);
+    } else if (d.st === 'obj') {
+      val = this.host.classes[d.cls].make(ctor ?? [], this);
+    } else if (d.st === 'String') {
+      val = init === undefined ? '' : d.sconv ? toStr(init, d.sconv) : init;
+    } else {
+      val = init === undefined ? 0 : coerce(d.st, init);
+    }
+    if (d.g) this.globals[d.idx] = val;
+    else this.frame[d.idx] = val;
+  }
+
+  declS(s: Node) {
+    for (const d of s.decls) {
+      const dims = d.dims.length ? d.dims.map((x: Node | null) => (x ? this.ev(x) | 0 : null)) : null;
+      const init = d.init ? this.evList(d.init) : undefined;
+      const ctor = d.ctor ? d.ctor.map((a: Node) => this.ev(a)) : undefined;
+      this.storeDecl(d, dims, init, ctor);
+    }
+  }
+
+  *declG(s: Node): G<void> {
+    for (const d of s.decls) {
+      let dims: (number | null)[] | null = null;
+      if (d.dims.length) {
+        dims = [];
+        for (const x of d.dims) dims.push(x ? (x.bl ? yield* this.evg(x) : this.ev(x)) | 0 : null);
+      }
+      const init = d.init ? yield* this.evListG(d.init) : undefined;
+      let ctor: any[] | undefined;
+      if (d.ctor) {
+        ctor = [];
+        for (const a of d.ctor) ctor.push(a.bl ? yield* this.evg(a) : this.ev(a));
+      }
+      this.storeDecl(d, dims, init, ctor);
+    }
+  }
+
+  // ----- pernyataan: kode selesai 0 normal · 1 break · 2 continue · 3 return -----
+  execS(s: Node): number {
+    this.line = s.line;
+    this.clock += STMT_US;
+    switch (s.k) {
+      case 'expr':
+        this.ev(s.e);
+        return 0;
+      case 'decl':
+        this.declS(s);
+        return 0;
+      case 'block': {
+        const b = s.body;
+        for (let i = 0; i < b.length; i++) {
+          const c = this.execS(b[i]);
+          if (c) return c;
+        }
+        return 0;
+      }
+      case 'if':
+        if (truthy(this.ev(s.c))) return this.execS(s.a);
+        return s.b ? this.execS(s.b) : 0;
+      case 'switch': {
+        const v = this.ev(s.e);
+        const start = this.pickCase(s, v);
+        if (start < 0) return 0;
+        for (let i = start; i < s.cases.length; i++) {
+          for (const x of s.cases[i].body) {
+            const c = this.execS(x);
+            if (c === 1) return 0;
+            if (c) return c;
+          }
+        }
+        return 0;
+      }
+      case 'return':
+        this.ret = s.e ? this.ev(s.e) : 0;
+        return 3;
+      case 'break':
+        return 1;
+      case 'continue':
+        return 2;
+    }
+    return 0;
+  }
+
+  pickCase(s: Node, v: any): number {
+    let def = -1;
+    for (let i = 0; i < s.cases.length; i++) {
+      const c = s.cases[i];
+      if (!c.test) { def = i; continue; }
+      if (this.ev(c.test) === v) return i;
+    }
+    return def;
+  }
+
+  *execG(s: Node): G<number> {
+    if (!s.bl) return this.execS(s);
+    this.line = s.line;
+    this.clock += STMT_US;
+    switch (s.k) {
+      case 'expr':
+        yield* this.evg(s.e);
+        return 0;
+      case 'decl':
+        yield* this.declG(s);
+        return 0;
+      case 'block': {
+        const b = s.body;
+        for (let i = 0; i < b.length; i++) {
+          const x = b[i];
+          const c = x.bl ? yield* this.execG(x) : this.execS(x);
+          if (c) return c;
+        }
+        return 0;
+      }
+      case 'if': {
+        const c = s.c.bl ? yield* this.evg(s.c) : this.ev(s.c);
+        const br = truthy(c) ? s.a : s.b;
+        if (!br) return 0;
+        return br.bl ? yield* this.execG(br) : this.execS(br);
+      }
+      case 'while':
+        for (;;) {
+          const c = s.c.bl ? yield* this.evg(s.c) : this.ev(s.c);
+          if (!truthy(c)) return 0;
+          const r = s.body.bl ? yield* this.execG(s.body) : this.execS(s.body);
+          if (r === 1) return 0;
+          if (r === 3) return 3;
+          this.clock += LOOP_US;
+          if (this.clock >= this.deadline || --this.budget < 0) yield;
+        }
+      case 'do':
+        for (;;) {
+          const r = s.body.bl ? yield* this.execG(s.body) : this.execS(s.body);
+          if (r === 1) return 0;
+          if (r === 3) return 3;
+          const c = s.c.bl ? yield* this.evg(s.c) : this.ev(s.c);
+          if (!truthy(c)) return 0;
+          this.clock += LOOP_US;
+          if (this.clock >= this.deadline || --this.budget < 0) yield;
+        }
+      case 'for': {
+        if (s.init) {
+          if (s.init.bl) yield* this.execG(s.init);
+          else this.execS(s.init);
+        }
+        for (;;) {
+          if (s.c) {
+            const c = s.c.bl ? yield* this.evg(s.c) : this.ev(s.c);
+            if (!truthy(c)) return 0;
+          }
+          const r = s.body.bl ? yield* this.execG(s.body) : this.execS(s.body);
+          if (r === 1) return 0;
+          if (r === 3) return 3;
+          if (s.step) {
+            if (s.step.bl) yield* this.evg(s.step);
+            else this.ev(s.step);
+          }
+          this.clock += LOOP_US;
+          if (this.clock >= this.deadline || --this.budget < 0) yield;
+        }
+      }
+      case 'switch': {
+        const v = s.e.bl ? yield* this.evg(s.e) : this.ev(s.e);
+        const start = this.pickCase(s, v);
+        if (start < 0) return 0;
+        for (let i = start; i < s.cases.length; i++) {
+          for (const x of s.cases[i].body) {
+            const c = x.bl ? yield* this.execG(x) : this.execS(x);
+            if (c === 1) return 0;
+            if (c) return c;
+          }
+        }
+        return 0;
+      }
+      case 'return':
+        this.ret = s.e ? yield* this.evg(s.e) : 0;
+        return 3;
+    }
+    return this.execS(s);
+  }
+
+  *callG(f: FuncInfo, args: any[]): G<any> {
+    if (++this.depth > 120) {
+      throw this.rte(`Rekursi terlalu dalam di ${f.name}() — memori Arduino habis (stack overflow)`);
+    }
+    const saved = this.frame;
+    const fr = new Array(f.nslots);
+    const ps = f.params;
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i];
+      const v = args[i];
+      fr[i] = p.dims > 0 || p.st === 'obj' ? v
+        : p.st === 'String' ? (typeof v === 'string' ? v : String(v))
+        : coerce(p.st, v);
+    }
+    this.frame = fr;
+    this.ret = f.ret === 'String' ? '' : 0;
+    this.clock += CALL_US;
+    const body = f.body.body;
+    for (let i = 0; i < body.length; i++) {
+      const s = body[i];
+      const c = s.bl ? yield* this.execG(s) : this.execS(s);
+      if (c) break;
+    }
+    this.frame = saved;
+    this.depth--;
+    const r = this.ret;
+    if (this.clock >= this.deadline || --this.budget < 0) yield;
+    if (f.ret === 'void') return undefined;
+    if (f.ret === 'String') return typeof r === 'string' ? r : String(r);
+    return coerce(f.ret, r);
+  }
+}

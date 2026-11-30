@@ -1,0 +1,130 @@
+import { useEffect, useState } from 'react';
+import { fmtClock } from '../lab/labels';
+import { autoWire } from '../lab/steps';
+import { getActiveMission, useLab } from '../lab/store';
+import { live, sim } from '../sim/sim';
+import {
+  IcChip, IcCube, IcCut, IcFrame, IcList, IcMoon, IcMute, IcPlay, IcRotate, IcSound, IcStop, IcSun, IcTop, IcWand,
+} from './icons';
+
+function SimClock() {
+  const [txt, setTxt] = useState('00:00.0');
+  const running = useLab((s) => s.running);
+  useEffect(() => {
+    if (!running) {
+      setTxt('00:00.0');
+      return;
+    }
+    setTxt(fmtClock(live.clock));
+    const t = setInterval(() => setTxt(fmtClock(live.clock)), 100);
+    return () => clearInterval(t);
+  }, [running]);
+  return (
+    <div className={`readout ${running ? 'is-on' : ''}`} title="Waktu simulasi">
+      <span className="led" />
+      <span className="readout-label">{running ? 'BERJALAN' : 'SIAGA'}</span>
+      <span className="readout-time">T+{running ? txt : '00:00.0'}</span>
+    </div>
+  );
+}
+
+export function TopBar() {
+  const missionId = useLab((s) => s.missionId);
+  const customMission = useLab((s) => s.customMission);
+  const embedActive = useLab((s) => s.embed.active);
+  const hideMissions = useLab((s) => s.embed.hideMissions);
+  const running = useLab((s) => s.running);
+  const stale = useLab((s) => s.stale);
+  const view = useLab((s) => s.view);
+  const sound = useLab((s) => s.sound);
+  const light = useLab((s) => s.light);
+  const canAuto = useLab((s) => s.stepsDone.some((d) => !d));
+  const hasWires = useLab((s) => s.wires.length > 0);
+  const st = useLab.getState;
+  const m = getActiveMission({ missionId, customMission });
+
+  const brandInner = (
+    <>
+      <span className="brand-mark"><IcChip size={20} /></span>
+      <span className="brand-txt">
+        <b>DEV-<span>IO</span></b>
+        <i>Simulator Arduino &amp; ESP32 3D</i>
+      </span>
+    </>
+  );
+
+  return (
+    <header className="topbar">
+      {embedActive ? (
+        <div className="brand">{brandInner}</div>
+      ) : (
+        <button className="brand brand-btn" onClick={() => st().goLanding()} title="Kembali ke beranda skenario">
+          {brandInner}
+        </button>
+      )}
+
+      <button className="mission-chip" disabled={hideMissions} onClick={() => st().setMissionsOpen(true)} title={hideMissions ? m.title : 'Pilih misi'}>
+        <span className="mission-no">{m.no}</span>
+        <span className="mission-txt">
+          <i>{m.level === 'Bebas' ? 'MODE BEBAS' : `MISI · ${m.level.toUpperCase()}`}</i>
+          <b>{m.title}</b>
+        </span>
+        {!hideMissions && <IcList size={15} />}
+      </button>
+
+      <div className="grow" />
+      <SimClock />
+
+      <div className="tools">
+        <button
+          className={`btn btn-run ${running ? 'is-on' : ''}`}
+          onClick={() => sim.toggle()}
+          title={running ? 'Matikan daya (Ctrl+Enter)' : 'Unggah sketsa & nyalakan daya (Ctrl+Enter)'}
+        >
+          {running ? <IcStop size={15} /> : <IcPlay size={15} />}
+          <span>{running ? 'Hentikan' : 'Jalankan'}</span>
+        </button>
+        {running && stale && (
+          <button className="btn btn-warn" onClick={() => sim.start()} title="Kode berubah — unggah ulang">
+            <IcRotate size={15} />
+            <span>Unggah ulang</span>
+          </button>
+        )}
+        <button className="btn btn-auto" disabled={!canAuto} onClick={autoWire} title="Pasang semua kabel misi secara otomatis">
+          <IcWand size={15} />
+          <span>Rangkai otomatis</span>
+        </button>
+        <button className="btn btn-clear" disabled={!hasWires} onClick={() => st().clearWires()} title="Lepas semua kabel">
+          <IcCut size={15} />
+          <span>Lepas kabel</span>
+        </button>
+        <div className="seg" role="group" aria-label="Sudut pandang">
+          <button className={view === 'iso' ? 'on' : ''} onClick={() => st().setView('iso')} title="Tampak 3D">
+            <IcCube size={15} />
+          </button>
+          <button className={view === 'top' ? 'on' : ''} onClick={() => st().setView('top')} title="Tampak atas">
+            <IcTop size={15} />
+          </button>
+        </div>
+        <button className="btn btn-icon" onClick={() => st().reframe(null)} title="Bingkai ulang kamera">
+          <IcFrame size={15} />
+        </button>
+        <button className="btn btn-icon" onClick={() => st().toggleSound()} title={sound ? 'Matikan suara' : 'Nyalakan suara'}>
+          {sound ? <IcSound size={15} /> : <IcMute size={15} />}
+        </button>
+        <label className="light" title="Lampu ruang — memengaruhi sensor cahaya (LDR)">
+          <IcMoon size={14} />
+          <input
+            type="range"
+            min={3}
+            max={100}
+            value={Math.round(light * 100)}
+            onChange={(e) => st().setLight(+e.target.value / 100)}
+            aria-label="Lampu ruang"
+          />
+          <IcSun size={15} />
+        </label>
+      </div>
+    </header>
+  );
+}
