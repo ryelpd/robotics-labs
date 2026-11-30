@@ -111,9 +111,51 @@ const snap = sim.runFor(3000);
 console.log(snap.board.lcd.rows, snap.board.wifi);
 ```
 
-### 2. Hosted 3D Embed SDK (`lab-robotika/embed`)
-Sematkan simulator 3D interaktif ke aplikasi web lain (Next.js, Vue, Laravel, LMS):
+### 2. Tutorial Embed 3D ke Project Lain
 
+Ada dua cara menyematkan simulator **DEV-IO** ke web lain (LMS, Next.js, React, Vue, Laravel, atau HTML statis): lewat **HTML `<iframe>` langsung** (paling cepat) atau lewat **Embed SDK (`lab-robotika/embed`)** untuk kontrol dua arah (ubah kode, kirim input sensor, baca Serial Monitor, dan auto-grading).
+
+#### Opsi A: Embed Cepat via `<iframe>` (Tanpa SDK)
+Cocok untuk blog, dokumentasi, LMS, atau halaman HTML biasa. Cukup tambahkan `?embed=1` dan `mission=<id>`:
+
+```html
+<iframe
+  src="https://fable-robotics-microcontroller.ryelpd.workers.dev/?embed=1&mission=stasiun-cuaca-esp32&ui=compact&autoWire=1"
+  style="width: 100%; height: 640px; border: 0; border-radius: 12px"
+  allow="autoplay"
+></iframe>
+```
+
+**Parameter URL yang didukung:**
+
+| Parameter | Nilai | Keterangan |
+|---|---|---|
+| `embed` | `1` | **Wajib** — mengaktifkan mode embed (tanpa landing page) |
+| `mission` | id misi, mis. `halo-led`, `stasiun-cuaca-esp32`, `penyiram-tanaman` | Simulasi yang dimuat |
+| `challenge` | id tantangan, mis. `kedip-2hz` | Buka tantangan bernilai (menggantikan `mission`) |
+| `ui` | `full` / `compact` / `stage` | `full`: UI lengkap · `compact`: rak komponen kiri dilipat · `stage`: hanya panggung 3D |
+| `autoWire` | `1` | Pasang semua kabel misi secara otomatis saat dimuat |
+| `autoRun` | `1` | Langsung jalankan simulasi setelah termuat |
+| `readonly` | `1` | Kunci editor kode menjadi hanya-baca |
+| `hideMissions` | `0` | Default terkunci (`1`); isi `0` agar pengguna boleh ganti misi dari dalam iframe |
+| `light` | `0`–`1` | Tingkat cahaya ruang awal (default `1`) |
+
+---
+
+#### Opsi B: Embed Interaktif Dua Arah dengan SDK (`lab-robotika/embed`)
+Gunakan SDK jika aplikasi host perlu mengontrol simulasi secara programatik (mengisi kode siswa, mengubah nilai sensor dari luar, membaca output Serial/WiFi, atau mengambil nilai tantangan).
+
+**Langkah 1 — Siapkan SDK:**
+```bash
+# Build bundle library (menghasilkan dist-lib/embed.js & dist-lib/types/)
+npm run build:lib
+```
+Atau pasang langsung dari GitHub di project host:
+```bash
+npm install github:ryelpd/robotics-labs
+```
+
+**Langkah 2 — Mount di Vanilla JS / TypeScript:**
 ```ts
 import { mountRoboticsLab } from 'lab-robotika/embed';
 
@@ -124,25 +166,100 @@ const lab = await mountRoboticsLab(document.getElementById('stage')!, {
   autoWire: true,
 });
 
-lab.on('serial', ({ text }) => console.log(text));
+// Dengarkan event dari simulator
+const stopSerial = lab.on('serial', ({ text }) => console.log('[Serial]', text));
+lab.on('wifiTx', ({ url, payload, count }) => console.log('[HTTP]', count, url, payload));
+
+// Kendalikan simulasi dari halaman host
 await lab.start();
+await lab.setProp('dht', 'temp', 34.5); // ubah suhu DHT11 secara live
 const snapshot = await lab.getSnapshot();
+console.log('LCD:', snapshot.board.lcd.rows);
+
+// Bersihkan saat selesai
+stopSerial();
+lab.destroy();
 ```
 
-Opsi tambahan `mountRoboticsLab`:
+**Langkah 3 — Contoh di React / Next.js:**
+```tsx
+import { useEffect, useRef } from 'react';
+import { mountRoboticsLab, type RoboticsLabHandle } from 'lab-robotika/embed';
+
+export function SimulatorEmbed({ mission }: { mission: string }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const labRef = useRef<RoboticsLabHandle | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!hostRef.current) return;
+
+    mountRoboticsLab(hostRef.current, {
+      baseUrl: 'https://fable-robotics-microcontroller.ryelpd.workers.dev/',
+      mission,
+      ui: 'compact',
+      autoWire: true,
+      height: '640px',
+    }).then((lab) => {
+      if (cancelled) return lab.destroy();
+      labRef.current = lab;
+      lab.on('serial', ({ text }) => console.log(text));
+    });
+
+    return () => {
+      cancelled = true;
+      labRef.current?.destroy();
+      labRef.current = null;
+    };
+  }, [mission]);
+
+  return <div ref={hostRef} style={{ width: '100%', height: 640 }} />;
+}
+```
+
+**Referensi Metode `RoboticsLabHandle`:**
+
+| Metode | Keterangan |
+|---|---|
+| `loadMission(missionId)` | Muat misi bawaan lain di iframe yang sama |
+| `loadCustomMission(mission)` | Muat definisi misi kustom (JSON) secara dinamis |
+| `loadChallenge(challengeId)` | Muat tantangan bernilai |
+| `setCode(code)` / `getCode()` | Atur atau baca kode sketsa C++ siswa |
+| `autoWire()` / `clearWires()` | Pasang otomatis semua kabel misi / lepas semua kabel |
+| `start()` / `stop()` | Nyalakan atau matikan simulasi |
+| `sendSerial(text)` | Kirim teks masukan ke Serial Monitor |
+| `setProp(partId, key, value)` | Ubah properti komponen (mis. suhu `dht`, kelembapan `pot`, jarak `sonar`, `moisture` tanah) |
+| `setLight(0..1)` / `setView('iso' \| 'top')` / `reframe(keys?)` | Atur cahaya ruang dan sudut kamera 3D |
+| `getSnapshot()` | Ambil status lengkap (`board`, `lcd`, `wifi`, `parts`, `robot`, `stepsDone`, `serial`) |
+| `grade()` | Jalankan penilai tantangan aktif & kembalikan `GradeResult` |
+| `on(event, cb)` / `destroy()` | Berlangganan event (`unsubscribe` dikembalikan) / hapus iframe |
+
+**Event yang tersedia di `lab.on(event, cb)`:**
+- `ready`: `{ missionId, challengeId? }` — iframe siap menerima perintah
+- `runningChange`: `{ running }` — simulasi mulai/berhenti
+- `serial`: `{ text }` — potongan teks keluaran Serial Monitor
+- `stepsChange`: `{ stepsDone }` — progres pemasangan kabel misi berubah
+- `error`: `{ line, msg } | null` — galat kompilasi atau runtime sketsa
+- `wifiTx`: `{ url, payload, count }` — paket HTTP dikirim oleh ESP32
+- `grade`: `GradeResult` — hasil penilaian saat siswa menekan *Periksa jawaban*
+
+**Opsi Konfigurasi `mountRoboticsLab`:**
 
 | Opsi | Default | Keterangan |
 |---|---|---|
+| `baseUrl` | `window.location.origin + '/'` | URL tempat aplikasi DEV-IO di-host |
 | `targetOrigin` | origin `baseUrl` | Origin iframe; pesan dari origin lain diabaikan |
 | `timeoutMs` | `10000` | Batas waktu tiap perintah (`0` = tanpa batas) |
 | `readyTimeoutMs` | `20000` | Batas waktu iframe siap; bila lewat, promise mount ditolak & iframe dilepas |
 | `hideMissions` | `true` | `false` mengizinkan pengguna membuka pemilih misi |
 | `customMission` | — | Misi kustom; divalidasi (tipe komponen, pin, id ganda) sebelum dimuat |
+| `width` / `height` / `title` | `'100%'` / `'100%'` / `'DEV-IO 3D'` | Atribut ukuran & aksesibilitas iframe |
 
-Jika iframe dimuat ulang, perintah yang sedang berjalan ditolak dan `customMission` diterapkan kembali otomatis.
-Contoh halaman host interaktif tersedia di [`embed-demo.html`](embed-demo.html).
+**Uji Demo Lokal:** jalankan `npm run dev`, lalu buka `http://127.0.0.1:5173/embed-demo.html` (file contoh ada di [`embed-demo.html`](embed-demo.html)).
 
-### Tantangan & penilaian otomatis (LMS)
+---
+
+### 3. Tantangan & Penilaian Otomatis (LMS)
 Buka tantangan dan ambil nilainya dari aplikasi host:
 
 ```ts
@@ -155,36 +272,12 @@ const hasil = await lab.grade();   // atau minta penilaian dari host
 Penilaian tanpa browser (mis. auto-grader server) dengan core headless:
 
 ```ts
-import { gradeChallenge, CHALLENGES, MISSIONS } from 'lab-robotika/core';
+import { gradeChallenge, MISSIONS } from 'lab-robotika/core';
 
 const m = MISSIONS.find((x) => x.id === 'halo-led')!;
 const hasil = gradeChallenge('kedip-2hz', { parts: m.parts, wires: kabelSiswa, code: kodeSiswa });
 console.log(hasil.percent, hasil.results);
 ```
-
-### 3. Iframe Langsung (tanpa SDK)
-Cukup pasang `<iframe>` dengan `?embed=1` dan `mission=<id>`. Dalam mode embed, pengguna **terkunci di simulasi tersebut**: tidak ada beranda/landing, logo tidak bisa diklik, dan pemilih misi disembunyikan.
-
-```html
-<iframe
-  src="https://fable-robotics-microcontroller.ryelpd.workers.dev/?embed=1&mission=halo-led&ui=compact"
-  style="width: 100%; height: 640px; border: 0"
-  allow="autoplay"
-></iframe>
-```
-
-| Parameter | Nilai | Keterangan |
-|---|---|---|
-| `embed` | `1` | Wajib — mengaktifkan mode embed |
-| `mission` | id misi, mis. `halo-led` | Simulasi yang dimuat |
-| `challenge` | id tantangan, mis. `kedip-2hz` | Buka tantangan bernilai (menggantikan `mission`) |
-| `ui` | `full` / `compact` / `stage` | Tata letak (default `full`) |
-| `hideMissions` | `0` | Izinkan pengguna membuka pemilih misi (default terkunci) |
-| `readonly` | `1` | Editor kode hanya-baca |
-| `autoWire` / `autoRun` | `1` | Rangkai otomatis / langsung jalankan |
-| `light` | `0`–`1` | Tingkat cahaya ruang awal |
-
-Di SDK, opsi yang sama tersedia sebagai `hideMissions: false` untuk membuka kunci. Host tetap bisa berganti misi lewat `lab.loadMission(id)`. Id misi yang tidak dikenal ditolak dengan galat (SDK) atau notifikasi (iframe).
 
 ### Keamanan Embed
 - Iframe hanya menerima perintah dari `window.parent` — iframe lain di halaman yang sama (iklan, widget) tidak bisa membaca atau mengganti kode siswa.
