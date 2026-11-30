@@ -106,12 +106,12 @@ export function Esp32() {
         <Cyl key={i} r={1.8} h={footH} p={P(px, py, footH / 2)} m={mats.foot} cast={false} />
       ))}
 
-      {/* dua baris header 15-pin (tinggi dudukan = ESP32.top + ESP32.pinH = 11.0 mm) */}
+      {/* dua baris header 15-pin (tinggi dudukan = ESP32.top + ESP32.pinH = 7.3 mm, selaras MaleHeader) */}
       {[26.7, 1.3].map((py) => (
         <group key={py}>
           <Box s={[15 * 2.54, 2.5, 2.5]} p={P(4.2 + 7 * 2.54, py, T + 1.25)} m={MAT.plastic} />
           {PIN_XS.map((px, i) => (
-            <Box key={i} s={[0.64, 9.2, 0.64]} p={P(px, py, T + 1.6)} m={MAT.gold} />
+            <Box key={i} s={[0.64, 9.2, 0.64]} p={P(px, py, T + ESP32.pinH + 1.6)} m={MAT.gold} />
           ))}
         </group>
       ))}

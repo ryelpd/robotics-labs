@@ -174,7 +174,7 @@ export const ESP32 = {
   d: 28.0,
   top: 4.8,
   thick: 1.6,
-  pinH: 6.2,
+  pinH: 2.5,
   x: (px: number) => px - 27.5,
   z: (py: number) => 14.0 - py,
 };
