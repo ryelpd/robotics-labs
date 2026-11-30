@@ -2214,6 +2214,353 @@ void loop() {
     ],
   },
   {
+    id: 'radar-sonar-oled',
+    no: '28',
+    level: 'Lanjut',
+    minutes: 9,
+    title: 'Radar sonar 180° di OLED',
+    tagline: 'Servo menyapu 15°–165° sambil menggambar garis sapuan & titik objek pada layar OLED.',
+    intro:
+      'Menggabungkan aktuator servo, sensor jarak ultrasonik HC-SR04, dan layar grafis OLED 128×64 pada ESP32 untuk membuat tampilan radar mini real-time.',
+    parts: [
+      { id: 'esp32', type: 'esp32', x: -104, z: -20 },
+      { id: 'bb', type: 'breadboard', x: -6, z: 54 },
+      { id: 'radar', type: 'servo', x: 94, z: -34, props: { kind: 'arm' } },
+      { id: 'sonar', type: 'ultrasonic', x: -104, z: 62, rot: -90, props: { distance: 45 } },
+      { id: 'oled', type: 'oled', x: 96, z: 22 },
+      { id: 'bip', type: 'buzzer', x: 96, z: 76 },
+    ],
+    wires: [
+      { a: 'esp32.VIN', b: 'bb.TP1', note: 'Salurkan 5 V (VIN) ke rel (+) atas breadboard untuk servo dan HC-SR04.' },
+      { a: 'esp32.GND', b: 'bb.TN1', note: 'Salurkan GND ESP32 ke rel (−) breadboard.' },
+      { a: 'bb.TP4', b: 'radar.VCC', note: 'Daya 5 V untuk servo pemindai radar.' },
+      { a: 'bb.TN4', b: 'radar.GND', note: 'Ground servo ke rel (−).' },
+      { a: 'esp32.D13', b: 'radar.SIG', note: 'Pin D13 menggerakkan sudut sapuan servo.' },
+      { a: 'bb.TP8', b: 'sonar.VCC', note: 'HC-SR04 membutuhkan suplai 5 V.' },
+      { a: 'bb.TN8', b: 'sonar.GND', note: 'Ground HC-SR04 ke rel (−).' },
+      { a: 'esp32.D18', b: 'sonar.TRIG', note: 'Pin D18 mengirim pulsa pemicu ultrasonik.' },
+      { a: 'esp32.D19', b: 'sonar.ECHO', note: 'Pin D19 membaca gema pantulan.' },
+      { a: 'esp32.3V3', b: 'oled.VCC', note: 'Layar OLED bekerja aman di 3,3 V.' },
+      { a: 'bb.TN12', b: 'oled.GND', note: 'Ground layar OLED.' },
+      { a: 'esp32.D21', b: 'oled.SDA', note: 'Data I²C OLED ke pin D21 (SDA).' },
+      { a: 'esp32.D22', b: 'oled.SCL', note: 'Clock I²C OLED ke pin D22 (SCL).' },
+      { a: 'esp32.D5', b: 'bip.SIG', note: 'Pin D5 membunyikan bip saat objek terlalu dekat (< 25 cm).' },
+      { a: 'bb.TN16', b: 'bip.GND', note: 'Ground buzzer.' },
+    ],
+    code: `// Radar sonar 180° di OLED — ESP32 + Servo + HC-SR04 + SSD1306 + Buzzer.
+#include <Wire.h>
+#include <Adafruit_SSD1306.h>
+#include <Servo.h>
+
+const int TRIG = 18;
+const int ECHO = 19;
+const int SERVO_PIN = 13;
+const int BUZZER = 5;
+
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+Servo radar;
+
+int sudut = 15;
+int arah = 5;
+
+${UKUR_JARAK}
+
+void gambarRadar(int deg, long jarak) {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(WHITE);
+  display.setCursor(0, 0);
+  display.print("RADAR ");
+  display.print(deg);
+  display.print("deg ");
+  display.print(jarak);
+  display.print("cm");
+
+  // Busur jarak & garis dasar radar
+  display.drawLine(14, 62, 114, 62, WHITE);
+  display.drawCircle(64, 62, 24, WHITE);
+  display.drawCircle(64, 62, 46, WHITE);
+
+  // Garis sapuan sudut aktif
+  float rad = deg * DEG_TO_RAD;
+  int sx = 64 + cos(rad) * 46;
+  int sy = 62 - sin(rad) * 46;
+  display.drawLine(64, 62, sx, sy, WHITE);
+
+  // Titik objek jika terdeteksi <= 100 cm
+  if (jarak > 0 && jarak <= 100) {
+    float r = map(jarak, 2, 100, 6, 46);
+    int ox = 64 + cos(rad) * r;
+    int oy = 62 - sin(rad) * r;
+    display.fillCircle(ox, oy, 3, WHITE);
+  }
+  display.display();
+}
+
+void setup() {
+  pinMode(TRIG, OUTPUT);
+  pinMode(ECHO, INPUT);
+  pinMode(BUZZER, OUTPUT);
+  radar.attach(SERVO_PIN);
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  Serial.begin(115200);
+}
+
+void loop() {
+  radar.write(sudut);
+  long jarak = ukurJarak();
+  gambarRadar(sudut, jarak);
+
+  if (jarak > 0 && jarak < 25) {
+    tone(BUZZER, 1200, 60);
+  }
+  Serial.print("Sudut: ");
+  Serial.print(sudut);
+  Serial.print(" | Jarak: ");
+  Serial.println(jarak);
+
+  sudut += arah;
+  if (sudut >= 165 || sudut <= 15) {
+    arah = -arah;
+  }
+  delay(80);
+}
+`,
+    runHint: 'Lihat lengan servo menyapu & layar OLED menggambar radar. Geser balok kayu di depan HC-SR04 < 25 cm untuk membunyikan alarm!',
+    tryIt: [
+      'Seret balok kayu di depan HC-SR04 ke jarak 18 cm — titik objek muncul lebih dekat ke pusat radar dan buzzer berbunyi.',
+      'Ubah langkah sudut arah = 5 menjadi 10 agar sapuan radar dua kali lebih cepat.',
+    ],
+    learn: [
+      'Trigonometri dasar (cos dan sin) mengubah koordinat polar (sudut, jarak) menjadi piksel (x, y) di layar OLED.',
+      'Servo menyapu sudut secara bertahap tanpa delay panjang agar tampilan radar tetap halus.',
+    ],
+  },
+  {
+    id: 'game-pong-oled',
+    no: '29',
+    level: 'Menengah',
+    minutes: 8,
+    title: 'Game mini Pong di OLED',
+    tagline: 'Kendalikan pemukul dengan Joystick melawan AI di layar OLED 128×64 lengkap dengan suara buzzer.',
+    intro:
+      'Layar OLED tidak hanya untuk menampilkan teks sensor — dengan fungsi gambar piksel dan kotak, kamu bisa membuat game arcade klasik Pong lengkap dengan skor dan efek suara.',
+    parts: [
+      { id: 'uno', type: 'uno', x: -104, z: -18 },
+      { id: 'bb', type: 'breadboard', x: -4, z: 54 },
+      { id: 'joystick', type: 'joystick', x: -104, z: 62 },
+      { id: 'oled', type: 'oled', x: 96, z: -16 },
+      { id: 'bip', type: 'buzzer', x: 96, z: 54 },
+    ],
+    wires: [
+      { a: 'uno.5V', b: 'bb.TP1', note: 'Salurkan 5 V ke rel (+) breadboard.' },
+      { a: 'uno.GND', b: 'bb.TN1', note: 'Salurkan GND ke rel (−) breadboard.' },
+      { a: 'bb.TP4', b: 'joystick.VCC', note: 'Daya 5 V untuk modul Joystick.' },
+      { a: 'bb.TN4', b: 'joystick.GND', note: 'Ground Joystick ke rel (−).' },
+      { a: 'uno.A0', b: 'joystick.VRY', note: 'Sumbu Y Joystick menggerakkan pemukul naik-turun.' },
+      { a: 'uno.D2', b: 'joystick.SW', note: 'Tombol tekan Joystick (SW) mereset skor game.' },
+      { a: 'bb.TP9', b: 'oled.VCC', note: 'Daya 5 V untuk layar OLED.' },
+      { a: 'bb.TN9', b: 'oled.GND', note: 'Ground layar OLED.' },
+      { a: 'uno.A4', b: 'oled.SDA', note: 'Jalur data I²C OLED ke pin A4 (SDA).' },
+      { a: 'uno.A5', b: 'oled.SCL', note: 'Jalur clock I²C OLED ke pin A5 (SCL).' },
+      { a: 'uno.D8', b: 'bip.SIG', note: 'Pin D8 membunyikan efek suara pantulan bola.' },
+      { a: 'bb.TN14', b: 'bip.GND', note: 'Ground buzzer.' },
+    ],
+    code: `// Game mini Pong di OLED — Uno + Joystick + SSD1306 + Buzzer.
+#include <Wire.h>
+#include <Adafruit_SSD1306.h>
+
+const int JOY_Y = A0;
+const int JOY_SW = 2;
+const int BUZZER = 8;
+
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+
+float bx = 64, by = 34;
+float vx = 3.2, vy = 2.1;
+int aiY = 26;
+int skorPemain = 0;
+int skorAi = 0;
+
+void setup() {
+  pinMode(JOY_SW, INPUT_PULLUP);
+  pinMode(BUZZER, OUTPUT);
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  Serial.begin(9600);
+}
+
+void loop() {
+  if (digitalRead(JOY_SW) == LOW) {
+    skorPemain = 0;
+    skorAi = 0;
+    bx = 64;
+    by = 34;
+    tone(BUZZER, 660, 80);
+  }
+
+  int pY = map(analogRead(JOY_Y), 0, 1023, 46, 12);
+  if (aiY + 8 < by) aiY += 2;
+  else if (aiY + 8 > by) aiY -= 2;
+  aiY = constrain(aiY, 12, 46);
+
+  bx += vx;
+  by += vy;
+  if (by <= 12 || by >= 61) {
+    vy = -vy;
+    tone(BUZZER, 520, 25);
+  }
+
+  if (bx <= 9 && by >= pY && by <= pY + 16 && vx < 0) {
+    vx = -vx;
+    tone(BUZZER, 880, 35);
+  } else if (bx >= 119 && by >= aiY && by <= aiY + 16 && vx > 0) {
+    vx = -vx;
+    tone(BUZZER, 740, 35);
+  }
+
+  if (bx < 2) {
+    skorAi++;
+    bx = 64;
+    by = 34;
+    vx = 3.2;
+    tone(BUZZER, 260, 120);
+  } else if (bx > 125) {
+    skorPemain++;
+    bx = 64;
+    by = 34;
+    vx = -3.2;
+    tone(BUZZER, 1100, 120);
+  }
+
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(WHITE);
+  display.setCursor(26, 1);
+  display.print(skorPemain);
+  display.setCursor(62, 1);
+  display.print(":");
+  display.setCursor(96, 1);
+  display.print(skorAi);
+  display.drawLine(0, 10, 127, 10, WHITE);
+  for (int y = 12; y < 64; y += 6) display.drawLine(64, y, 64, y + 2, WHITE);
+
+  display.fillRect(4, pY, 3, 16, WHITE);
+  display.fillRect(121, aiY, 3, 16, WHITE);
+  display.fillCircle(bx, by, 2, WHITE);
+  display.display();
+
+  delay(35);
+}
+`,
+    runHint: 'Seret tuas Joystick naik-turun di meja 3D (atau pad di Inspektor) untuk menggerakkan pemukul kiri!',
+    tryIt: [
+      'Gerakkan Joystick ke atas dan bawah untuk memantulkan bola di layar OLED.',
+      'Tekan tombol Joystick (SW) untuk mereset skor kembali ke 0 : 0.',
+    ],
+    learn: [
+      'Loop game sederhana bekerja dengan pola: baca input → perbarui posisi & pantulan → gambar ulang seluruh frame.',
+      'INPUT_PULLUP pada pin SW membuat tombol terbaca LOW saat ditekan.',
+    ],
+  },
+  {
+    id: 'penghitung-pengunjung',
+    no: '30',
+    level: 'Menengah',
+    minutes: 6,
+    title: 'Penghitung pengunjung & hemat energi',
+    tagline: 'Hitung jumlah orang masuk-keluar ruangan di 7-Segment dan nyalakan Relay lampu hanya saat ada orang.',
+    intro:
+      'Sistem otomasi gedung cerdas menghitung jumlah pengunjung lewat dua tombol sensor pintu (masuk & keluar). Selama jumlah > 0, Relay menyalakan lampu ruangan; saat ruangan kosong (0), lampu otomatis dipadamkan.',
+    parts: [
+      { id: 'uno', type: 'uno', x: -104, z: -20 },
+      { id: 'bb', type: 'breadboard', x: -4, z: 54 },
+      { id: 'masuk', type: 'button', x: -104, z: 46 },
+      { id: 'keluar', type: 'button', x: -104, z: 82 },
+      { id: 'disp', type: 'seg7', x: 96, z: -22 },
+      { id: 'relay', type: 'relay', x: 96, z: 32 },
+      { id: 'lampu', type: 'led', x: 96, z: 82, props: { color: 'yellow' } },
+    ],
+    wires: [
+      { a: 'uno.5V', b: 'bb.TP1', note: 'Salurkan 5 V ke rel (+) breadboard.' },
+      { a: 'uno.GND', b: 'bb.TN1', note: 'Salurkan GND ke rel (−) breadboard.' },
+      { a: 'bb.TP4', b: 'masuk.VCC', note: 'Daya 5 V tombol sensor masuk.' },
+      { a: 'bb.TN4', b: 'masuk.GND', note: 'Ground tombol sensor masuk.' },
+      { a: 'uno.D2', b: 'masuk.OUT', note: 'Pin D2 mendeteksi pengunjung masuk.' },
+      { a: 'bb.TP7', b: 'keluar.VCC', note: 'Daya 5 V tombol sensor keluar.' },
+      { a: 'bb.TN7', b: 'keluar.GND', note: 'Ground tombol sensor keluar.' },
+      { a: 'uno.D3', b: 'keluar.OUT', note: 'Pin D3 mendeteksi pengunjung keluar.' },
+      { a: 'bb.TP11', b: 'disp.VCC', note: 'Daya 5 V modul 7-Segment.' },
+      { a: 'bb.TN11', b: 'disp.GND', note: 'Ground modul 7-Segment.' },
+      { a: 'uno.D4', b: 'disp.CLK', note: 'Pin clock (CLK) TM1637 ke D4.' },
+      { a: 'uno.D5', b: 'disp.DIO', note: 'Pin data (DIO) TM1637 ke D5.' },
+      { a: 'bb.TP15', b: 'relay.VCC', note: 'Daya 5 V modul Relay.' },
+      { a: 'bb.TN15', b: 'relay.GND', note: 'Ground modul Relay.' },
+      { a: 'uno.D7', b: 'relay.IN', note: 'Pin D7 mengaktifkan Relay saat ruangan terisi.' },
+      { a: 'bb.TP17', b: 'relay.COM', note: 'Suplai 5 V masuk ke kontak COM Relay.' },
+      { a: 'relay.NO', b: 'lampu.SIG', note: 'Kontak NO menyalurkan daya ke LED lampu saat Relay aktif.' },
+      { a: 'bb.TN19', b: 'lampu.GND', note: 'Ground LED lampu ruangan.' },
+    ],
+    code: `// Penghitung pengunjung & hemat energi — Uno + 2 Tombol + TM1637 + Relay + LED.
+#include <TM1637Display.h>
+
+const int BTN_MASUK = 2;
+const int BTN_KELUAR = 3;
+const int CLK = 4;
+const int DIO = 5;
+const int RELAY = 7;
+
+TM1637Display display(CLK, DIO);
+
+int jumlah = 0;
+int prevMasuk = LOW;
+int prevKeluar = LOW;
+
+void perbaruiRuangan() {
+  display.showNumberDec(jumlah, false);
+  digitalWrite(RELAY, jumlah > 0 ? HIGH : LOW);
+  Serial.print("Jumlah orang: ");
+  Serial.print(jumlah);
+  Serial.println(jumlah > 0 ? " | Lampu: NYALA" : " | Lampu: PADAM (hemat energi)");
+}
+
+void setup() {
+  pinMode(BTN_MASUK, INPUT);
+  pinMode(BTN_KELUAR, INPUT);
+  pinMode(RELAY, OUTPUT);
+  display.setBrightness(7);
+  Serial.begin(9600);
+  perbaruiRuangan();
+}
+
+void loop() {
+  int m = digitalRead(BTN_MASUK);
+  int k = digitalRead(BTN_KELUAR);
+
+  if (m == HIGH && prevMasuk == LOW) {
+    if (jumlah < 9999) jumlah++;
+    perbaruiRuangan();
+  }
+  if (k == HIGH && prevKeluar == LOW) {
+    if (jumlah > 0) jumlah--;
+    perbaruiRuangan();
+  }
+
+  prevMasuk = m;
+  prevKeluar = k;
+  delay(40);
+}
+`,
+    runHint: 'Tekan tombol Masuk untuk menambah jumlah pengunjung (Relay & lampu menyala), lalu tekan Keluar hingga 0 untuk memadamkan lampu!',
+    tryIt: [
+      'Tekan tombol Masuk 3 kali — 7-Segment menampilkan angka 3 dan lampu kuning menyala lewat Relay.',
+      'Tekan tombol Keluar 3 kali hingga angka 0 — Relay dan lampu otomatis padam.',
+    ],
+    learn: [
+      'Deteksi tepi naik (rising edge: HIGH sekarang, LOW sebelumnya) memastikan 1 klik hanya dihitung 1 orang.',
+      'Menjaga batas bawah (jumlah > 0) mencegah penghitung turun menjadi angka negatif.',
+    ],
+  },
+  {
     id: 'bebas',
     no: '∞',
     level: 'Bebas',

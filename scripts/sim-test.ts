@@ -866,6 +866,55 @@ expectError('fungsi tak dikenal', 'void setup() { digitalwrite(13, 1); }\nvoid l
     check('tempat-sampah-pintar: tutup servo membuka > 80° saat jarak 15 cm', (sim.out.tutup?.angle ?? 0) > 80, true);
     check('tempat-sampah-pintar: LED hijau menyala', (sim.out.led1?.b ?? 0) > 0.8, true);
   }
+
+  // 28. radar-sonar-oled
+  {
+    const sim = setupMission('radar-sonar-oled', { sonar: { distance: 18 } });
+    let sawSweep = false;
+    let sawBeep = false;
+    let minAngle = 180;
+    let maxAngle = 0;
+    sim.stepMs(800, () => {
+      const a = sim.out.radar?.angle ?? 90;
+      if (a < minAngle) minAngle = a;
+      if (a > maxAngle) maxAngle = a;
+      if (maxAngle - minAngle > 15) sawSweep = true;
+      if (sim.out.bip?.hz === 1200) sawBeep = true;
+    });
+    check('radar-sonar-oled: OLED aktif', sim.rt.board.oled.on, true);
+    check('radar-sonar-oled: piksel radar tergambar di OLED', sim.rt.board.oled.buf.some((v) => v > 0), true);
+    check('radar-sonar-oled: servo menyapu sudut', sawSweep, true);
+    check('radar-sonar-oled: buzzer berbunyi saat jarak 18 cm (< 25 cm)', sawBeep, true);
+  }
+
+  // 29. game-pong-oled
+  {
+    const sim = setupMission('game-pong-oled');
+    sim.stepMs(150);
+    const frame1 = Buffer.from(sim.rt.board.oled.buf);
+    sim.propsMap.joystick.y = 1;
+    sim.stepMs(200);
+    const changed = sim.rt.board.oled.buf.some((v, i) => v !== frame1[i]);
+    check('game-pong-oled: OLED aktif', sim.rt.board.oled.on, true);
+    check('game-pong-oled: animasi bola & pemukul memperbarui frame OLED', changed, true);
+  }
+
+  // 30. penghitung-pengunjung
+  {
+    const sim = setupMission('penghitung-pengunjung');
+    sim.stepMs(80);
+    check('penghitung-pengunjung: awal jumlah 0, relay OFF', sim.out.relay?.on, 0);
+    sim.propsMap.masuk.pressed = true;
+    sim.stepMs(100);
+    sim.propsMap.masuk.pressed = false;
+    sim.stepMs(80);
+    check('penghitung-pengunjung: 1 orang masuk -> relay ON & lampu menyala', sim.out.relay?.on === 1 && (sim.out.lampu?.b ?? 0) > 0.8, true);
+    sim.propsMap.keluar.pressed = true;
+    sim.stepMs(100);
+    sim.propsMap.keluar.pressed = false;
+    sim.stepMs(80);
+    check('penghitung-pengunjung: 1 orang keluar -> jumlah 0, relay OFF', sim.out.relay?.on === 0 && (sim.out.lampu?.b ?? 0) < 0.1, true);
+  }
 }
 
 console.log(`\n${pass} lulus, ${fail} gagal`);
