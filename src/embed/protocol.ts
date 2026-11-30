@@ -1,4 +1,5 @@
 // Protokol pesan postMessage antara aplikasi host dan iframe Lab Robotika.
+import type { GradeResult } from '../core/grade';
 import type { SimSnapshot } from '../core/session';
 import type { Mission } from '../lab/missions';
 
@@ -28,15 +29,20 @@ export interface EmbedCommandMap {
   setView: { req: { view: 'iso' | 'top' }; res: void };
   reframe: { req: { keys?: string[] | null }; res: void };
   getSnapshot: { req: void; res: SimSnapshot };
+  loadChallenge: { req: { challengeId: string }; res: void };
+  /** nilai tantangan aktif dengan rangkaian & kode di meja */
+  grade: { req: void; res: GradeResult };
 }
 
 export interface EmbedEventMap {
-  ready: { missionId: string };
+  ready: { missionId: string; challengeId?: string | null };
   runningChange: { running: boolean };
   serial: { text: string };
   stepsChange: { stepsDone: boolean[] };
   error: { line: number; msg: string } | null;
   wifiTx: { url: string; payload: string; count: number };
+  /** hasil penilaian tantangan (dari tombol "Periksa jawaban" atau perintah grade) */
+  grade: GradeResult;
 }
 
 export interface EmbedRequestMsg<K extends keyof EmbedCommandMap = keyof EmbedCommandMap> {
@@ -82,6 +88,8 @@ export interface EmbedOptions {
   /** batas waktu menunggu iframe siap (ms). Default 20000. */
   readyTimeoutMs?: number;
   mission?: string;
+  /** buka langsung sebuah tantangan bernilai (mis. 'kedip-2hz') */
+  challenge?: string;
   customMission?: Mission;
   ui?: EmbedUiMode;
   autoWire?: boolean;
@@ -115,6 +123,9 @@ export interface RoboticsLabHandle {
   setView(view: 'iso' | 'top'): Promise<void>;
   reframe(keys?: string[] | null): Promise<void>;
   getSnapshot(): Promise<SimSnapshot>;
+  loadChallenge(challengeId: string): Promise<void>;
+  /** jalankan penilai dan kembalikan nilainya */
+  grade(): Promise<GradeResult>;
   on<K extends keyof EmbedEventMap>(event: K, cb: (data: EmbedEventMap[K]) => void): () => void;
   destroy(): void;
 }

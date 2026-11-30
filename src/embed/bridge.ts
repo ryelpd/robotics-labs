@@ -10,6 +10,8 @@ import { useLab } from '../lab/store';
 import { isKnownMission, normalizeMission } from '../lab/validate';
 import { MISSIONS } from '../lab/missions';
 import { sim } from '../sim/sim';
+import { CHALLENGES } from '../lab/challenges';
+import { gradeCurrent } from '../lab/grader';
 import {
   EMBED_CHANNEL,
   type EmbedCommandMap,
@@ -156,6 +158,15 @@ async function handleCommand<K extends keyof EmbedCommandMap>(
     }
     case 'getSnapshot':
       return sim.snapshot() as any;
+    case 'loadChallenge': {
+      if (typeof p.challengeId !== 'string' || !CHALLENGES.some((c) => c.id === p.challengeId)) {
+        throw new Error(`Tantangan tidak dikenal: "${String(p.challengeId)}". Pilihan: ${CHALLENGES.map((c) => c.id).join(', ')}`);
+      }
+      s.loadChallenge(p.challengeId);
+      return undefined as any;
+    }
+    case 'grade':
+      return (await gradeCurrent()) as any;
     default:
       throw new Error(`Perintah embed tidak dikenal: ${String(cmd)}`);
   }
@@ -174,6 +185,7 @@ export function initEmbedBridge(): () => void {
   // maupun pemilih misi. Host bisa membukanya lagi dengan ?hideMissions=0.
   const hideMissions = parseBoolDefault(params.get('hideMissions'), true);
   const mission = params.get('mission');
+  const challenge = params.get('challenge');
   const autoWire = parseBool(params.get('autoWire'));
   const autoRun = parseBool(params.get('autoRun'));
   const lightStr = params.get('light');
@@ -189,6 +201,14 @@ export function initEmbedBridge(): () => void {
       missionOk = false;
       console.warn(unknownMissionError(mission).message);
       st.showToast('err', `Misi "${mission}" tidak dikenal — menampilkan misi ${MISSIONS[0].no}.`);
+    }
+  }
+  if (challenge) {
+    if (CHALLENGES.some((c) => c.id === challenge)) st.loadChallenge(challenge);
+    else {
+      missionOk = false;
+      console.warn(`Tantangan tidak dikenal: "${challenge}"`);
+      st.showToast('err', `Tantangan "${challenge}" tidak dikenal.`);
     }
   }
   if (ui === 'compact') useLab.setState({ railMin: true });
@@ -237,6 +257,7 @@ export function initEmbedBridge(): () => void {
     if (s.running !== prev.running) postEvent('runningChange', { running: s.running });
     if (s.stepsDone !== prev.stepsDone) postEvent('stepsChange', { stepsDone: s.stepsDone });
     if (s.error !== prev.error) postEvent('error', s.error);
+    if (s.gradeResult && s.gradeResult !== prev.gradeResult) postEvent('grade', s.gradeResult);
   });
 
   const unsubSim = sim.subscribe({
@@ -244,7 +265,7 @@ export function initEmbedBridge(): () => void {
     onWifiTx: (info) => postEvent('wifiTx', info),
   });
 
-  postEvent('ready', { missionId: useLab.getState().missionId });
+  postEvent('ready', { missionId: useLab.getState().missionId, challengeId: useLab.getState().challengeId });
 
   return () => {
     window.removeEventListener('message', onMessage);

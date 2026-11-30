@@ -9,6 +9,19 @@ export {
 } from './session';
 
 export {
+  gradeChallenge,
+  challengeById,
+  Tester,
+  segments,
+  type Submission,
+  type GradeResult,
+  type CriterionResult,
+  type Sample,
+} from './grade';
+
+export { CHALLENGES, type Challenge, type Criterion } from '../lab/challenges';
+
+export {
   CATALOG,
   PALETTE,
   CATEGORY_LABEL,
