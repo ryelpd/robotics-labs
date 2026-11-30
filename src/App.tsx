@@ -3,7 +3,7 @@ import { useLab } from './lab/store';
 import { sim } from './sim/sim';
 import { Inspector } from './ui/Inspector';
 import { Landing } from './ui/Landing';
-import { HintPill, MissionsDialog, Toast } from './ui/Overlays';
+import { HintPill, MissionsDialog, ShortcutsDialog, Toast } from './ui/Overlays';
 import { Palette } from './ui/Palette';
 import { RobotMap } from './ui/RobotMap';
 import { SidePanel } from './ui/SidePanel';
@@ -68,7 +68,8 @@ function useKeys() {
         return;
       }
       if (e.key === 'Escape') {
-        if (s.missionsOpen) s.setMissionsOpen(false);
+        if (s.shortcutsOpen) s.setShortcutsOpen(false);
+        else if (s.missionsOpen) s.setMissionsOpen(false);
         else if (s.car.on && !typing) s.exitCar();
         else if (s.worldMode.on && !typing) s.exitWorld();
         else if (!typing) {
@@ -78,6 +79,22 @@ function useKeys() {
         return;
       }
       if (typing || s.car.on || s.worldMode.on) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) s.redo();
+        else s.undo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        s.redo();
+        return;
+      }
+      if (e.key === '?') {
+        e.preventDefault();
+        s.setShortcutsOpen(!s.shortcutsOpen);
+        return;
+      }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (s.sel?.kind === 'wire') s.removeWire(s.sel.id);
         else if (s.sel?.kind === 'part') s.removePart(s.sel.id);
@@ -134,6 +151,7 @@ export function App() {
         {!isStage && <SidePanel />}
       </div>
       {!isStage && !missionsLocked && <MissionsDialog />}
+      {!isStage && <ShortcutsDialog />}
     </div>
   );
 }

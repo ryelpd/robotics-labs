@@ -168,11 +168,33 @@ function StepsTab() {
   );
 }
 
+function downloadText(filename: string, text: string, mime = 'text/plain;charset=utf-8') {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 function CodeTab() {
   const error = useLab((s) => s.error);
   const stale = useLab((s) => s.stale);
   const running = useLab((s) => s.running);
+  const missionId = useLab((s) => s.missionId);
   const readonly = useLab((s) => s.embed.active && s.embed.readonly);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(useLab.getState().code);
+      useLab.getState().showToast('ok', 'Kode sketsa disalin ke clipboard.');
+    } catch {
+      useLab.getState().showToast('warn', 'Gagal menyalin kode ke clipboard.');
+    }
+  };
+
   return (
     <div className="code-tab">
       <div className="strip">
@@ -180,11 +202,40 @@ function CodeTab() {
         <span className="strip-note">
           {running && stale ? 'kode berubah — unggah ulang' : readonly ? 'Arduino C++ · hanya-baca' : 'Arduino C++'}
         </span>
-        {!readonly && (
-          <button className="link" onClick={() => useLab.getState().resetCode()} title="Kembalikan sketsa awal misi ini">
-            <IcRotate size={13} /> Atur ulang
+        <div className="code-actions">
+          <button className="link" onClick={copyCode} title="Salin seluruh kode">Salin</button>
+          <button className="link" onClick={() => downloadText(`${missionId}.ino`, useLab.getState().code)} title="Unduh file .ino">.ino</button>
+          <button
+            className="link"
+            onClick={() => downloadText(`${missionId}.devio.json`, useLab.getState().exportProject(), 'application/json')}
+            title="Ekspor rangkaian & kode (.json)"
+          >
+            Ekspor
           </button>
-        )}
+          {!readonly && (
+            <>
+              <button className="link" onClick={() => fileRef.current?.click()} title="Impor file proyek (.json)">Impor</button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".json,application/json"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!f) return;
+                  f.text().then((raw) => {
+                    const res = useLab.getState().importProject(raw);
+                    if (!res.ok) useLab.getState().showToast('err', res.error);
+                  });
+                }}
+              />
+              <button className="link" onClick={() => useLab.getState().resetCode()} title="Kembalikan sketsa awal misi ini">
+                <IcRotate size={13} /> Reset
+              </button>
+            </>
+          )}
+        </div>
       </div>
       <Suspense fallback={<div className="editor-loading">Memuat editor…</div>}>
         <CodeEditor />
@@ -217,14 +268,27 @@ function SerialTab() {
     setText('');
   };
 
+  const copyLog = async () => {
+    const out = useLab.getState().log.map((l) => l.text).join('');
+    try {
+      await navigator.clipboard.writeText(out);
+      useLab.getState().showToast('ok', 'Log Serial disalin.');
+    } catch {
+      useLab.getState().showToast('warn', 'Gagal menyalin log.');
+    }
+  };
+
   return (
     <div className="serial-tab">
       <div className="strip">
         <span className="file">Serial Monitor</span>
         <span className="strip-note">{running ? `${sim.rt.baud || '—'} baud` : 'tidak tersambung'}</span>
-        <button className="link" onClick={() => useLab.getState().clearLog()}>
-          <IcTrash size={13} /> Bersihkan
-        </button>
+        <div className="code-actions">
+          <button className="link" onClick={copyLog} title="Salin seluruh log Serial">Salin</button>
+          <button className="link" onClick={() => useLab.getState().clearLog()}>
+            <IcTrash size={13} /> Bersihkan
+          </button>
+        </div>
       </div>
       <div
         className="term scroll"
@@ -266,10 +330,131 @@ function SerialTab() {
   );
 }
 
+const PLOT_COLORS = ['#2b9be0', '#ff7a1a', '#2fbf71', '#7457f0'];
+const NUM_RE = /-?\d+(?:\.\d+)?/g;
+
+function parsePlotLines(log: { kind: string; text: string }[]): number[][] {
+  const joined = log.filter((l) => l.kind === 'out').map((l) => l.text).join('');
+  if (!joined) return [];
+  const lines = joined.split(/\r?\n/).filter((l) => l.trim().length > 0).slice(-80);
+  const rows: number[][] = [];
+  for (const ln of lines) {
+    const m = ln.match(NUM_RE);
+    if (!m || m.length === 0) continue;
+    const nums = m.slice(0, 4).map(Number).filter((n) => Number.isFinite(n));
+    if (nums.length) rows.push(nums);
+  }
+  return rows;
+}
+
+function PlotterTab() {
+  const log = useLab((s) => s.log);
+  const running = useLab((s) => s.running);
+  const cvRef = useRef<HTMLCanvasElement>(null);
+  const rows = parsePlotLines(log);
+  const latest = rows[rows.length - 1] ?? [];
+  const channels = Math.max(1, ...rows.map((r) => r.length));
+
+  useEffect(() => {
+    const cv = cvRef.current;
+    if (!cv) return;
+    const g = cv.getContext('2d');
+    if (!g) return;
+    const W = cv.width;
+    const H = cv.height;
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = '#fffaf0';
+    g.fillRect(0, 0, W, H);
+
+    g.strokeStyle = 'rgba(29, 35, 80, 0.08)';
+    g.lineWidth = 1;
+    for (let x = 0; x < W; x += 32) {
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
+    }
+    for (let y = 0; y < H; y += 32) {
+      g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke();
+    }
+
+    if (rows.length < 2) return;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const r of rows) {
+      for (const v of r) {
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+    }
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) return;
+    if (hi - lo < 1e-6) {
+      lo -= 1;
+      hi += 1;
+    } else {
+      const pad = (hi - lo) * 0.1;
+      lo -= pad;
+      hi += pad;
+    }
+
+    const padX = 12;
+    const padY = 14;
+    const gw = W - padX * 2;
+    const gh = H - padY * 2;
+    for (let ch = 0; ch < channels; ch++) {
+      g.strokeStyle = PLOT_COLORS[ch % PLOT_COLORS.length];
+      g.lineWidth = 2.2;
+      g.beginPath();
+      let started = false;
+      for (let i = 0; i < rows.length; i++) {
+        const v = rows[i][ch];
+        if (v === undefined) continue;
+        const x = padX + (i / (rows.length - 1)) * gw;
+        const y = padY + (1 - (v - lo) / (hi - lo)) * gh;
+        if (!started) { g.moveTo(x, y); started = true; }
+        else g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    g.fillStyle = 'rgba(29, 35, 80, 0.65)';
+    g.font = '600 11px "JetBrains Mono", monospace';
+    g.fillText(hi.toFixed(1), 6, 12);
+    g.fillText(lo.toFixed(1), 6, H - 5);
+  }, [rows, channels]);
+
+  return (
+    <div className="plotter-tab">
+      <div className="strip">
+        <span className="file">Serial Plotter</span>
+        <span className="strip-note">{running ? `${rows.length} sampel` : 'siaga'}</span>
+        <button className="link" onClick={() => useLab.getState().clearLog()}>
+          <IcTrash size={13} /> Bersihkan
+        </button>
+      </div>
+      <div className="plotter-wrap">
+        <canvas ref={cvRef} width={360} height={240} />
+        {rows.length < 2 && (
+          <div className="plotter-empty">
+            Angka dari <code>Serial.println()</code> akan diplot otomatis di sini saat simulasi berjalan.
+          </div>
+        )}
+      </div>
+      {latest.length > 0 && (
+        <div className="plotter-legend">
+          {latest.map((v, i) => (
+            <span key={i} className="plot-ch">
+              <i style={{ background: PLOT_COLORS[i % PLOT_COLORS.length] }} />
+              Ch{i + 1}: <b>{v}</b>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const TABS: { id: Tab; label: string }[] = [
   { id: 'steps', label: 'Langkah' },
   { id: 'code', label: 'Kode' },
   { id: 'serial', label: 'Serial' },
+  { id: 'plotter', label: 'Plotter' },
 ];
 
 export function SidePanel() {
@@ -314,6 +499,7 @@ export function SidePanel() {
           <CodeTab />
         </div>
         {tab === 'serial' && <SerialTab />}
+        {tab === 'plotter' && <PlotterTab />}
       </div>
     </aside>
   );

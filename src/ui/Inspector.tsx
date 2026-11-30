@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CATALOG, LED_COLORS, RFID_CARDS, SERVO_KINDS, isMcu, pinKey } from '../lab/catalog';
 import { endLabel } from '../lab/labels';
-import { useLab, type PartInst } from '../lab/store';
+import { WIRE, useLab, type PartInst } from '../lab/store';
 import { OUTPUT } from '../sim/arduino';
 import { robot } from '../sim/robot';
 import { live, sim } from '../sim/sim';
@@ -578,6 +578,18 @@ export function Inspector() {
             <code>{b.pin}</code>
           </li>
         </ul>
+        <div className="wire-swatches" role="group" aria-label="Warna kabel">
+          {Object.entries(WIRE).map(([name, hex]) => (
+            <button
+              key={name}
+              className={w.color === hex ? 'on' : ''}
+              style={{ ['--c' as any]: hex }}
+              onClick={() => useLab.getState().setWireColor(w.id, hex)}
+              title={`Warna ${name}`}
+              aria-label={`Warna kabel ${name}`}
+            />
+          ))}
+        </div>
         <footer>
           <button className="btn btn-danger" onClick={() => useLab.getState().removeWire(w.id)} title="Lepas kabel (Delete)">
             <IcTrash size={14} />

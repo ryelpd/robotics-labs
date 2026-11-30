@@ -4,10 +4,11 @@ import { CHALLENGES } from '../lab/challenges';
 import { MISSIONS, missionById } from '../lab/missions';
 import { autoWireInstant } from '../lab/steps';
 import { useLab } from '../lab/store';
+import { worldForMission } from '../sim/worlds';
 import { IcChip, IcPlay, PartIcon } from './icons';
 import { ScenarioDiagram } from './ScenarioDiagram';
 
-type Filter = 'semua' | 'Pemula' | 'Menengah' | 'Lanjut' | 'esp32' | 'Bebas' | 'tantangan';
+type Filter = 'semua' | 'Pemula' | 'Menengah' | 'Lanjut' | 'esp32' | 'dunia' | 'Bebas' | 'tantangan';
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'semua', label: 'Semua' },
@@ -15,6 +16,7 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: 'Menengah', label: 'Menengah' },
   { id: 'Lanjut', label: 'Lanjut' },
   { id: 'esp32', label: 'ESP32 / IoT' },
+  { id: 'dunia', label: 'Mode Dunia' },
   { id: 'Bebas', label: 'Bebas' },
   { id: 'tantangan', label: '★ Tantangan' },
 ];
@@ -57,6 +59,8 @@ export function Landing() {
     return MISSIONS.filter((m) => {
       if (filter === 'esp32') {
         if (!m.parts.some((p) => p.type === 'esp32')) return false;
+      } else if (filter === 'dunia') {
+        if (!worldForMission(m.id, m.parts.map((p) => ({ id: p.id, type: p.type, props: p.props ?? {} })))) return false;
       } else if (filter !== 'semua' && m.level !== filter) {
         return false;
       }

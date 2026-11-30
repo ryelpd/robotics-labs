@@ -40,6 +40,8 @@ export function TopBar() {
   const light = useLab((s) => s.light);
   const canAuto = useLab((s) => s.stepsDone.some((d) => !d));
   const hasWires = useLab((s) => s.wires.length > 0);
+  const canUndo = useLab((s) => s.past.length > 0);
+  const canRedo = useLab((s) => s.future.length > 0);
   const hasEsp = useLab((s) => s.order.some((id) => s.parts[id]?.type === 'esp32'));
   const phoneOpen = useLab((s) => s.phoneOpen);
   const st = useLab.getState;
@@ -105,6 +107,14 @@ export function TopBar() {
           <IcCut size={15} />
           <span>Lepas kabel</span>
         </button>
+        <div className="seg" role="group" aria-label="Riwayat aksi">
+          <button disabled={!canUndo} onClick={() => st().undo()} title="Urungkan (Ctrl+Z)" aria-label="Urungkan">
+            ↶
+          </button>
+          <button disabled={!canRedo} onClick={() => st().redo()} title="Ulangi (Ctrl+Y)" aria-label="Ulangi">
+            ↷
+          </button>
+        </div>
         <div className="seg" role="group" aria-label="Sudut pandang">
           <button className={view === 'iso' ? 'on' : ''} onClick={() => st().setView('iso')} title="Tampak 3D">
             <IcCube size={15} />
@@ -129,6 +139,9 @@ export function TopBar() {
         </button>
         <button className="btn btn-icon" onClick={() => st().toggleSound()} title={sound ? 'Matikan suara' : 'Nyalakan suara'}>
           {sound ? <IcSound size={15} /> : <IcMute size={15} />}
+        </button>
+        <button className="btn btn-icon" onClick={() => st().setShortcutsOpen(true)} title="Pintasan keyboard (?)" aria-label="Pintasan keyboard">
+          <b>?</b>
         </button>
         <label className="light" title="Lampu ruang — memengaruhi sensor cahaya (LDR)">
           <IcMoon size={14} />

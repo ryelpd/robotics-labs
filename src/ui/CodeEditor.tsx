@@ -46,9 +46,9 @@ const highlight = HighlightStyle.define([
 ]);
 
 const ARDU_FN =
-  /\b(pinMode|digitalWrite|digitalRead|analogWrite|analogRead|delay|delayMicroseconds|millis|micros|tone|noTone|pulseIn|map|constrain|random|randomSeed|Serial|WiFi|HTTPClient|Wire|Adafruit_SSD1306|Adafruit_NeoPixel|Keypad|setup|loop|attach|write|read|print|println|begin|available|parseInt|readTemperature|readHumidity|init|backlight|noBacklight|clear|home|setCursor|setBrightness|showNumberDec|showNumberDecEx|setSegments|encodeDigit|LiquidCrystal_I2C|TM1637Display|status|localIP|RSSI|SSID|disconnect|mode|POST|GET|getString|end|addHeader|clearDisplay|display|setTextSize|setTextColor|drawPixel|drawLine|drawRect|fillRect|drawCircle|fillCircle|invertDisplay|setPixelColor|Color|numPixels|fill|show|makeKeymap|getKey)\b/g;
+  /\b(pinMode|digitalWrite|digitalRead|analogWrite|analogRead|delay|delayMicroseconds|millis|micros|tone|noTone|pulseIn|map|constrain|random|randomSeed|Serial|WiFi|HTTPClient|Wire|Adafruit_SSD1306|Adafruit_NeoPixel|Keypad|Stepper|WebServer|PubSubClient|WiFiClient|StaticJsonDocument|JsonDocument|deserializeJson|serializeJson|setup|loop|attach|write|read|print|println|begin|available|parseInt|readTemperature|readHumidity|init|backlight|noBacklight|clear|home|setCursor|setBrightness|showNumberDec|showNumberDecEx|setSegments|encodeDigit|LiquidCrystal_I2C|TM1637Display|status|localIP|RSSI|SSID|disconnect|mode|POST|GET|getString|end|addHeader|clearDisplay|display|setTextSize|setTextColor|drawPixel|drawLine|drawRect|fillRect|drawCircle|fillCircle|invertDisplay|setPixelColor|Color|numPixels|fill|show|makeKeymap|getKey|setSpeed|step|on|send|handleClient|arg|hasArg|setServer|setCallback|publish|subscribe|connected|connect)\b/g;
 const ARDU_CONST =
-  /\b(HIGH|LOW|INPUT|OUTPUT|INPUT_PULLUP|LED_BUILTIN|A[0-5]|D[0-9]+|VP|VN|DHT11|DHT22|PI|WL_CONNECTED|WL_DISCONNECTED|WL_IDLE_STATUS|WIFI_STA|WIFI_AP|SSD1306_SWITCHCAPVCC|WHITE|BLACK|NEO_GRB|NEO_KHZ800)\b/g;
+  /\b(HIGH|LOW|INPUT|OUTPUT|INPUT_PULLUP|LED_BUILTIN|A[0-5]|D[0-9]+|VP|VN|DHT11|DHT22|PI|WL_CONNECTED|WL_DISCONNECTED|WL_IDLE_STATUS|WL_NO_SSID_AVAIL|WIFI_STA|WIFI_AP|WIFI_AP_STA|SSD1306_SWITCHCAPVCC|WHITE|BLACK|INVERSE|NEO_GRB|NEO_KHZ800)\b/g;
 
 function matcher(re: RegExp, cls: string) {
   const deco = new MatchDecorator({ regexp: re, decoration: Decoration.mark({ class: cls }) });

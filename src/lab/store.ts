@@ -39,21 +39,45 @@ function benchWorld(missionId: string) {
 }
 
 const SCORE_KEY = 'devio:skor-tantangan';
-function loadScores(): Record<string, number> {
+const CODES_KEY = 'devio:kode-sketsa';
+const SANDBOX_KEY = 'devio:sandbox';
+
+function loadJson<T>(key: string, fallback: T): T {
   try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(SCORE_KEY) : null;
-    const v = raw ? JSON.parse(raw) : {};
-    return v && typeof v === 'object' ? v : {};
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    const v = raw ? JSON.parse(raw) : null;
+    return v && typeof v === 'object' ? (v as T) : fallback;
   } catch {
-    return {};
+    return fallback;
   }
 }
-function saveScores(v: Record<string, number>) {
+function saveJson(key: string, v: unknown) {
   try {
-    localStorage.setItem(SCORE_KEY, JSON.stringify(v));
+    localStorage.setItem(key, JSON.stringify(v));
   } catch {
     /* mode privat / embed tanpa storage */
   }
+}
+function loadScores(): Record<string, number> {
+  return loadJson<Record<string, number>>(SCORE_KEY, {});
+}
+function saveScores(v: Record<string, number>) {
+  saveJson(SCORE_KEY, v);
+}
+
+export interface BenchSnap {
+  parts: Record<string, PartInst>;
+  order: string[];
+  wires: Wire[];
+}
+const MAX_HISTORY = 30;
+function cloneSnap(s: BenchSnap): BenchSnap {
+  const parts: Record<string, PartInst> = {};
+  for (const k of Object.keys(s.parts)) {
+    const p = s.parts[k];
+    parts[k] = { ...p, props: { ...p.props } };
+  }
+  return { parts, order: [...s.order], wires: s.wires.map((w) => ({ ...w })) };
 }
 
 export const challengeById = (id: string | null | undefined): Challenge | undefined =>
@@ -77,7 +101,7 @@ export interface Wire {
 }
 
 export type Sel = { kind: 'part' | 'wire'; id: string } | null;
-export type Tab = 'steps' | 'code' | 'serial';
+export type Tab = 'steps' | 'code' | 'serial' | 'plotter';
 export type LogKind = 'out' | 'sys' | 'warn' | 'err';
 
 export interface LogLine {
@@ -188,6 +212,9 @@ interface LabState {
   /** bila diisi, kamera membingkai pin-pin ini saja */
   frameKeys: string[] | null;
   missionsOpen: boolean;
+  shortcutsOpen: boolean;
+  past: BenchSnap[];
+  future: BenchSnap[];
   /** tantangan yang sedang dikerjakan (null = misi biasa) */
   challengeId: string | null;
   /** penilaian terakhir */
@@ -224,9 +251,15 @@ interface LabState {
   setProp(id: string, key: string, value: any): void;
   clickPin(key: string): void;
   addWire(a: string, b: string): void;
+  setWireColor(id: string, color: string): void;
   removeWire(id: string): void;
   clearWires(): void;
   clearBench(): void;
+  undo(): void;
+  redo(): void;
+  exportProject(): string;
+  importProject(raw: string): { ok: true } | { ok: false; error: string };
+  setShortcutsOpen(o: boolean): void;
   select(sel: Sel): void;
   setHover(key: string | null): void;
   setPending(key: string | null): void;
@@ -276,6 +309,17 @@ function buildMissionData(m: Mission) {
 const first = buildMissionData(MISSIONS[0]);
 const MAX_LOG_CHARS = 24000;
 
+const savedCodes = loadJson<Record<string, string>>(CODES_KEY, {});
+const persistBench = (s: LabState, nextParts = s.parts, nextOrder = s.order, nextWires = s.wires) => {
+  if (!s.embed.active && s.missionId === 'bebas' && !s.customMission && !s.challengeId) {
+    saveJson(SANDBOX_KEY, { parts: nextParts, order: nextOrder, wires: nextWires });
+  }
+};
+const pushPast = (s: LabState): BenchSnap[] => {
+  const next = [...s.past, cloneSnap({ parts: s.parts, order: s.order, wires: s.wires })];
+  return next.length > MAX_HISTORY ? next.slice(next.length - MAX_HISTORY) : next;
+};
+
 export const useLab = create<LabState>((set, get) => ({
   screen: 'landing',
   missionId: MISSIONS[0].id,
@@ -290,8 +334,8 @@ export const useLab = create<LabState>((set, get) => ({
   flash: [],
   guide: [],
   stepsDone: [],
-  code: first.code,
-  codes: {},
+  code: savedCodes[MISSIONS[0].id] ?? first.code,
+  codes: savedCodes,
   error: null,
   running: false,
   stale: false,
@@ -304,6 +348,9 @@ export const useLab = create<LabState>((set, get) => ({
   frameNonce: 0,
   frameKeys: null,
   missionsOpen: false,
+  shortcutsOpen: false,
+  past: [],
+  future: [],
   challengeId: null,
   grading: false,
   gradeResult: null,
@@ -351,16 +398,30 @@ export const useLab = create<LabState>((set, get) => ({
   loadMission(id) {
     const s = get();
     const codes = { ...s.codes, [codeKey(s)]: s.code };
+    if (!s.embed.active) saveJson(CODES_KEY, codes);
     // id tak dikenal jatuh ke misi pertama — simpan id yang benar-benar dimuat
     const mission = missionById(id);
     id = mission.id;
     const m = buildMissionData(mission);
+    let parts = m.parts;
+    let order = m.order;
+    let wires: Wire[] = [];
+    if (id === 'bebas' && !s.embed.active) {
+      const sb = loadJson<Partial<BenchSnap> | null>(SANDBOX_KEY, null);
+      if (sb && sb.parts && Array.isArray(sb.order) && Array.isArray(sb.wires) && sb.order.length > 0) {
+        parts = sb.parts;
+        order = sb.order.filter((pid) => !!parts[pid]);
+        wires = sb.wires.filter((w) => !!pinOf(parts, w.a) && !!pinOf(parts, w.b));
+      }
+    }
     set({
       missionId: id,
       customMission: null,
-      parts: m.parts,
-      order: m.order,
-      wires: [],
+      parts,
+      order,
+      wires,
+      past: [],
+      future: [],
       sel: null,
       pending: null,
       hover: null,
@@ -561,47 +622,63 @@ export const useLab = create<LabState>((set, get) => ({
       }
       const old = Object.values(s.parts).find((p) => isMcu(p.type));
       if (old) {
+        const past = pushPast(s);
         const parts = { ...s.parts };
         delete parts[old.id];
         const id = type;
         parts[id] = { id, type, x: old.x, z: old.z, rot: old.rot, props: { ...CATALOG[type].props } };
+        const order = s.order.map((o) => (o === old.id ? id : o));
+        const wires = s.wires.filter((w) => splitKey(w.a)[0] !== old.id && splitKey(w.b)[0] !== old.id);
         set({
           parts,
-          order: s.order.map((o) => (o === old.id ? id : o)),
-          wires: s.wires.filter((w) => splitKey(w.a)[0] !== old.id && splitKey(w.b)[0] !== old.id),
+          order,
+          wires,
+          past,
+          future: [],
           sel: { kind: 'part', id },
           pending: null,
           running: false,
           hover: null,
           flash: [],
         });
+        persistBench(s, parts, order, wires);
         get().showToast('ok', `Papan diganti ke ${CATALOG[type].name}.`);
         return;
       }
     }
+    const past = pushPast(s);
     let n = 1;
     while (s.parts[`${type}${n}`]) n++;
     const id = `${type}${n}`;
     const spot = freeSpot(type, s.parts);
     const part: PartInst = { id, type, x: spot.x, z: spot.z, rot: 0, props: { ...CATALOG[type].props } };
-    set({ parts: { ...s.parts, [id]: part }, order: [...s.order, id], sel: { kind: 'part', id }, pending: null });
+    const parts = { ...s.parts, [id]: part };
+    const order = [...s.order, id];
+    set({ parts, order, past, future: [], sel: { kind: 'part', id }, pending: null });
+    persistBench(s, parts, order, s.wires);
   },
 
   removePart(id) {
     const s = get();
     const part = s.parts[id];
     if (!part || isMcu(part.type)) return;
+    const past = pushPast(s);
     const parts = { ...s.parts };
     delete parts[id];
+    const order = s.order.filter((o) => o !== id);
+    const wires = s.wires.filter((w) => splitKey(w.a)[0] !== id && splitKey(w.b)[0] !== id);
     set({
       parts,
-      order: s.order.filter((o) => o !== id),
-      wires: s.wires.filter((w) => splitKey(w.a)[0] !== id && splitKey(w.b)[0] !== id),
+      order,
+      wires,
+      past,
+      future: [],
       sel: null,
       pending: null,
       hover: null,
       flash: [],
     });
+    persistBench(s, parts, order, wires);
   },
 
   movePart(id, x, z) {
@@ -610,14 +687,19 @@ export const useLab = create<LabState>((set, get) => ({
     if (!p) return;
     const [cx, cz] = clampToBench(x, z);
     if (cx === p.x && cz === p.z) return;
-    set({ parts: { ...s.parts, [id]: { ...p, x: cx, z: cz } } });
+    const parts = { ...s.parts, [id]: { ...p, x: cx, z: cz } };
+    set({ parts });
+    persistBench(s, parts, s.order, s.wires);
   },
 
   rotatePart(id) {
     const s = get();
     const p = s.parts[id];
     if (!p) return;
-    set({ parts: { ...s.parts, [id]: { ...p, rot: (p.rot + 90) % 360 } } });
+    const past = pushPast(s);
+    const parts = { ...s.parts, [id]: { ...p, rot: (p.rot + 90) % 360 } };
+    set({ parts, past, future: [] });
+    persistBench(s, parts, s.order, s.wires);
   },
 
   setProp(id, key, value) {
@@ -642,24 +724,156 @@ export const useLab = create<LabState>((set, get) => ({
     if (a === b) return;
     if (!pinOf(s.parts, a) || !pinOf(s.parts, b)) return;
     if (s.wires.some((w) => (w.a === a && w.b === b) || (w.a === b && w.b === a))) return;
+    const past = pushPast(s);
     const wire: Wire = { id: `w${nextId()}`, a, b, color: wireColor(s.parts, s.wires, a, b) };
-    set({ wires: [...s.wires, wire] });
+    const wires = [...s.wires, wire];
+    set({ wires, past, future: [] });
+    persistBench(s, s.parts, s.order, wires);
+  },
+
+  setWireColor(id, color) {
+    const s = get();
+    if (!s.wires.some((w) => w.id === id && w.color !== color)) return;
+    const past = pushPast(s);
+    const wires = s.wires.map((w) => (w.id === id ? { ...w, color } : w));
+    set({ wires, past, future: [] });
+    persistBench(s, s.parts, s.order, wires);
   },
 
   removeWire(id) {
     const s = get();
-    set({ wires: s.wires.filter((w) => w.id !== id), sel: s.sel?.id === id ? null : s.sel });
+    if (!s.wires.some((w) => w.id === id)) return;
+    const past = pushPast(s);
+    const wires = s.wires.filter((w) => w.id !== id);
+    set({ wires, past, future: [], sel: s.sel?.id === id ? null : s.sel });
+    persistBench(s, s.parts, s.order, wires);
   },
 
   clearWires() {
-    set({ wires: [], sel: null, pending: null, flash: [] });
+    const s = get();
+    if (s.wires.length === 0) return;
+    const past = pushPast(s);
+    set({ wires: [], past, future: [], sel: null, pending: null, flash: [] });
+    persistBench(s, s.parts, s.order, []);
   },
 
   clearBench() {
     const s = get();
+    const past = pushPast(s);
     const parts: Record<string, PartInst> = {};
     for (const id of s.order) if (s.parts[id] && isMcu(s.parts[id].type)) parts[id] = s.parts[id];
-    set({ parts, order: Object.keys(parts), wires: [], running: false, sel: null, pending: null, hover: null, flash: [] });
+    const order = Object.keys(parts);
+    set({ parts, order, wires: [], past, future: [], running: false, sel: null, pending: null, hover: null, flash: [] });
+    persistBench(s, parts, order, []);
+  },
+
+  undo() {
+    const s = get();
+    if (s.past.length === 0) return;
+    const prev = s.past[s.past.length - 1];
+    const cur = cloneSnap({ parts: s.parts, order: s.order, wires: s.wires });
+    set({
+      parts: prev.parts,
+      order: prev.order,
+      wires: prev.wires,
+      past: s.past.slice(0, -1),
+      future: [cur, ...s.future].slice(0, MAX_HISTORY),
+      sel: null,
+      pending: null,
+      hover: null,
+      flash: [],
+    });
+    persistBench(s, prev.parts, prev.order, prev.wires);
+  },
+
+  redo() {
+    const s = get();
+    if (s.future.length === 0) return;
+    const next = s.future[0];
+    const cur = cloneSnap({ parts: s.parts, order: s.order, wires: s.wires });
+    set({
+      parts: next.parts,
+      order: next.order,
+      wires: next.wires,
+      past: [...s.past, cur].slice(-MAX_HISTORY),
+      future: s.future.slice(1),
+      sel: null,
+      pending: null,
+      hover: null,
+      flash: [],
+    });
+    persistBench(s, next.parts, next.order, next.wires);
+  },
+
+  exportProject() {
+    const s = get();
+    return JSON.stringify(
+      {
+        format: 'dev-io-project-v1',
+        missionId: s.missionId,
+        parts: s.order.map((id) => s.parts[id]).filter(Boolean),
+        wires: s.wires,
+        code: s.code,
+      },
+      null,
+      2,
+    );
+  },
+
+  importProject(raw) {
+    try {
+      const data = JSON.parse(raw);
+      if (!data || !Array.isArray(data.parts) || !Array.isArray(data.wires) || typeof data.code !== 'string') {
+        return { ok: false, error: 'Format file proyek tidak valid.' };
+      }
+      const s = get();
+      const parts: Record<string, PartInst> = {};
+      const order: string[] = [];
+      for (const p of data.parts) {
+        if (!p || typeof p.id !== 'string' || !(p.type in CATALOG)) continue;
+        parts[p.id] = {
+          id: p.id,
+          type: p.type,
+          x: Number(p.x) || 0,
+          z: Number(p.z) || 0,
+          rot: Number(p.rot) || 0,
+          props: { ...CATALOG[p.type as PartType].props, ...(p.props ?? {}) },
+        };
+        order.push(p.id);
+      }
+      if (order.length === 0) return { ok: false, error: 'Proyek tidak berisi komponen yang dikenal.' };
+      const wires: Wire[] = [];
+      for (const w of data.wires) {
+        if (!w || typeof w.a !== 'string' || typeof w.b !== 'string') continue;
+        if (!pinOf(parts, w.a) || !pinOf(parts, w.b)) continue;
+        wires.push({ id: `w${nextId()}`, a: w.a, b: w.b, color: typeof w.color === 'string' ? w.color : WIRE.yellow });
+      }
+      const past = pushPast(s);
+      set({
+        parts,
+        order,
+        wires,
+        code: data.code,
+        past,
+        future: [],
+        running: false,
+        stale: false,
+        error: null,
+        sel: null,
+        pending: null,
+        hover: null,
+        flash: [],
+      });
+      persistBench(s, parts, order, wires);
+      get().showToast('ok', 'Proyek berhasil dimuat.');
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Gagal membaca JSON proyek.' };
+    }
+  },
+
+  setShortcutsOpen(shortcutsOpen) {
+    set({ shortcutsOpen });
   },
 
   select(sel) {
@@ -678,7 +892,9 @@ export const useLab = create<LabState>((set, get) => ({
   setCode(code) {
     const s = get();
     if (code === s.code) return;
-    set({ code, stale: s.running ? true : s.stale, error: null });
+    const codes = { ...s.codes, [codeKey(s)]: code };
+    if (!s.embed.active) saveJson(CODES_KEY, codes);
+    set({ code, codes, stale: s.running ? true : s.stale, error: null });
   },
   resetCode() {
     const s = get();
