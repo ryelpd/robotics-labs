@@ -9,6 +9,7 @@ import { RobotMap } from './ui/RobotMap';
 import { SidePanel } from './ui/SidePanel';
 import { TopBar } from './ui/TopBar';
 import { CarHud } from './ui/CarHud';
+import { WorldHud } from './ui/WorldHud';
 
 // Meja 3D (three.js + R3F) dimuat terpisah agar halaman beranda tampil lebih cepat.
 const Scene = lazy(() => import('./three/Scene').then((m) => ({ default: m.Scene })));
@@ -68,13 +69,14 @@ function useKeys() {
       if (e.key === 'Escape') {
         if (s.missionsOpen) s.setMissionsOpen(false);
         else if (s.car.on && !typing) s.exitCar();
+        else if (s.worldMode.on && !typing) s.exitWorld();
         else if (!typing) {
           if (s.pending) s.setPending(null);
           else if (s.sel) s.select(null);
         }
         return;
       }
-      if (typing || s.car.on) return;
+      if (typing || s.car.on || s.worldMode.on) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (s.sel?.kind === 'wire') s.removeWire(s.sel.id);
         else if (s.sel?.kind === 'part') s.removePart(s.sel.id);
@@ -93,7 +95,7 @@ export function App() {
   const railMin = useLab((s) => s.railMin);
   const panelMin = useLab((s) => s.panelMin);
   const embed = useLab((s) => s.embed);
-  const carOn = useLab((s) => s.car.on);
+  const carOn = useLab((s) => s.car.on || s.worldMode.on);
   if (screen === 'landing' && !embed.active) {
     return <Landing />;
   }
@@ -123,6 +125,7 @@ export function App() {
           {!carOn && <Inspector />}
           <RobotMap />
           <CarHud />
+          <WorldHud />
           <Toast />
           {!carOn && <div className="legend">seret: putar · klik kanan: geser · gulir: zoom</div>}
         </main>

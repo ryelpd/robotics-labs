@@ -7,6 +7,8 @@ import { compile, Interp } from './interp';
 import { SketchError } from './lexer';
 import { resetRobot, robot, stepRobot } from './robot';
 import { manualRpm, resetDrive } from './car';
+import { WorldRunner, type WorldPart } from './world';
+import { worldById } from './worlds';
 import type { SimSnapshot } from '../core/session';
 import { appendTail } from '../core/buffer';
 
@@ -31,6 +33,17 @@ export interface SimListener {
 }
 
 const EMPTY: Record<string, any> = {};
+
+/** dunia Mode Dunia yang sedang aktif (null = meja kerja biasa) */
+export const world = new WorldRunner(() => {
+  const st = useLab.getState();
+  const parts: WorldPart[] = [];
+  for (const id of st.order) {
+    const p = st.parts[id];
+    if (p) parts.push({ id: p.id, type: p.type, props: p.props });
+  }
+  return { parts, out: live.parts, powered: sim.running };
+});
 
 class Sim {
   rt: Runtime;
@@ -59,20 +72,7 @@ class Sim {
     );
     this.circuit = new Circuit(
       this.rt.board,
-      (id) => {
-        const st = useLab.getState();
-        const p = st.parts[id];
-        if (!p) return EMPTY;
-        if (p.type === 'ultrasonic' && robot.bounded && this.motors()) return { ...p.props, distance: robot.dist };
-        if (p.type === 'ir' && robot.track && this.motors()) {
-          if (id.includes('kiri')) return { ...p.props, onLine: robot.lineL };
-          if (id.includes('kanan')) return { ...p.props, onLine: robot.lineR };
-          const irs = st.order.filter((oid) => st.parts[oid]?.type === 'ir');
-          if (irs.length >= 2) return { ...p.props, onLine: irs[0] === id ? robot.lineL : robot.lineR };
-          return { ...p.props, onLine: robot.lineL || robot.lineR };
-        }
-        return p.props;
-      },
+      (id) => world.props(id, this.baseProps(id)),
       () => ({ light: useLab.getState().light }),
       (id) => { live.pings[id] = performance.now(); },
     );
@@ -91,6 +91,11 @@ class Sim {
         robot.walls = false;
         resetDrive();
       }
+      if (s.worldMode.id !== p.worldMode.id) {
+        // pasang/lepas dunia: sensor kembali ke nilai meja saat keluar
+        world.attach(worldById(s.worldMode.id) ?? null);
+        this.circuit.update(0, live.parts);
+      }
       if (s.wires !== p.wires || s.order !== p.order) this.rebuild();
       if (s.missionId !== p.missionId) {
         this.stop();
@@ -101,6 +106,22 @@ class Sim {
       }
       if (s.sound !== p.sound) audio.setMuted(!s.sound);
     });
+  }
+
+  /** props komponen termasuk sensor robot virtual (sebelum override Mode Dunia) */
+  private baseProps(id: string): Record<string, any> {
+    const st = useLab.getState();
+    const p = st.parts[id];
+    if (!p) return EMPTY;
+    if (p.type === 'ultrasonic' && robot.bounded && this.motors()) return { ...p.props, distance: robot.dist };
+    if (p.type === 'ir' && robot.track && this.motors()) {
+      if (id.includes('kiri')) return { ...p.props, onLine: robot.lineL };
+      if (id.includes('kanan')) return { ...p.props, onLine: robot.lineR };
+      const irs = st.order.filter((oid) => st.parts[oid]?.type === 'ir');
+      if (irs.length >= 2) return { ...p.props, onLine: irs[0] === id ? robot.lineL : robot.lineR };
+      return { ...p.props, onLine: robot.lineL || robot.lineR };
+    }
+    return p.props;
   }
 
   rebuild() {
@@ -311,6 +332,8 @@ class Sim {
     }
     const now = performance.now();
     const step = Math.min(dt, 0.05);
+    // Mode Dunia: dunia menggerakkan sensor sebelum sketsa membaca nilainya pada frame ini
+    if (world.logic) world.step(step);
     if (this.running && this.it && this.gen) {
       const it = this.it;
       const t0 = this.target;

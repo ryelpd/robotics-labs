@@ -21,6 +21,15 @@ export interface CarState {
   cam: 'chase' | 'top';
 }
 
+export interface WorldModeState {
+  on: boolean;
+  /** id dunia dari registri src/sim/worlds */
+  id: string | null;
+  /** preset kamera aktif */
+  cam: string | null;
+  prevLayout?: { railMin: boolean; panelMin: boolean };
+}
+
 /** dunia robot default per misi (sama seperti peta lintasan) */
 function benchWorld(missionId: string) {
   robot.walls = false;
@@ -188,8 +197,13 @@ interface LabState {
   bestScores: Record<string, number>;
   /** Mode Mobil: robot rakitan berjalan di dunia 3D */
   car: CarState;
+  /** Mode Dunia: rangkaian diuji di dunia nyata tiruan (rel kereta, persimpangan, …) */
+  worldMode: WorldModeState;
 
   enterLab(missionId?: string): void;
+  enterWorld(id: string): void;
+  exitWorld(): void;
+  setWorldCam(cam: string): void;
   enterCar(): void;
   exitCar(): void;
   setCar(p: Partial<Omit<CarState, 'on'>>): void;
@@ -292,6 +306,7 @@ export const useLab = create<LabState>((set, get) => ({
   gradeResult: null,
   bestScores: loadScores(),
   car: { on: false, world: 'track', control: 'code', cam: 'chase' },
+  worldMode: { on: false, id: null, cam: null },
   usb: true,
   railMin: false,
   panelMin: false,
@@ -363,6 +378,7 @@ export const useLab = create<LabState>((set, get) => ({
       grading: false,
       gradeResult: null,
       car: { ...s.car, on: false },
+      worldMode: { on: false, id: null, cam: null },
     });
   },
 
@@ -400,6 +416,7 @@ export const useLab = create<LabState>((set, get) => ({
       grading: false,
       gradeResult: null,
       car: { ...s.car, on: false },
+      worldMode: { on: false, id: null, cam: null },
     });
   },
 
@@ -421,8 +438,40 @@ export const useLab = create<LabState>((set, get) => ({
     });
   },
 
+  enterWorld(id) {
+    const s = get();
+    if (s.car.on) s.exitCar();
+    const cur = get();
+    set({
+      worldMode: { on: true, id, cam: null, prevLayout: cur.worldMode.prevLayout ?? { railMin: cur.railMin, panelMin: cur.panelMin } },
+      railMin: true,
+      panelMin: true,
+      sel: null,
+      pending: null,
+      hover: null,
+      missionsOpen: false,
+    });
+  },
+
+  exitWorld() {
+    const s = get();
+    if (!s.worldMode.on) return;
+    const prev = s.worldMode.prevLayout;
+    set({
+      worldMode: { on: false, id: null, cam: null },
+      frameNonce: s.frameNonce + 1,
+      frameKeys: null,
+      ...(prev ? { railMin: prev.railMin, panelMin: prev.panelMin } : {}),
+    });
+  },
+
+  setWorldCam(cam) {
+    set({ worldMode: { ...get().worldMode, cam } });
+  },
+
   enterCar() {
     const s = get();
+    if (s.worldMode.on) s.exitWorld();
     const motors = s.order.filter((id) => s.parts[id]?.type === 'motor').length;
     if (motors < 2) {
       s.showToast('warn', 'Mode Mobil butuh dua motor roda yang terpasang di meja.');

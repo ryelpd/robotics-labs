@@ -1096,7 +1096,9 @@ export class Circuit implements IO {
         const prop = clamp(+props.distance || 0, 2, 400);
         const cur = this.physVal(p.id, 'dist', prop);
         // pompa mengisi ±4 cm/dtk; tanpa pompa air terpakai rumah ±0,25 cm/dtk
-        const next = pumping ? Math.max(5, cur - 4 * dt) : Math.min(h, cur + 0.25 * dt);
+        // pemakaian air (cm/dtk) bisa diatur dunia "Tandon air rumah" lewat prop tankUse
+        const use = Math.max(0, Number(props.tankUse ?? 0.25));
+        const next = pumping ? Math.max(5, cur - 4 * dt + use * dt) : Math.min(h, cur + use * dt);
         this.physSet(p.id, 'dist', prop, next);
         o.distance = next;
         o.level = clamp01((h - next) / h);

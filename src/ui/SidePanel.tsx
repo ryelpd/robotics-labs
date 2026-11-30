@@ -6,6 +6,7 @@ import { getActiveMission, useLab, type Tab } from '../lab/store';
 import { sim } from '../sim/sim';
 import { IcCheck, IcEye, IcPlay, IcRotate, IcSend, IcTrash, IcWand } from './icons';
 import { ChallengePanel } from './ChallengePanel';
+import { worldForMission } from '../sim/worlds';
 
 // CodeMirror dimuat terpisah (hanya dibutuhkan di meja kerja).
 const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
@@ -32,6 +33,10 @@ function StepsTab() {
   const inChallenge = useLab((s) => !!s.challengeId);
   const isRobot = useLab((s) => s.order.filter((id) => s.parts[id]?.type === 'motor').length >= 2);
   const carOn = useLab((s) => s.car.on);
+  const worldDef = useLab((s) =>
+    worldForMission(s.missionId, s.order.map((id) => s.parts[id]).filter(Boolean).map((p) => ({ id: p.id, type: p.type, props: p.props }))),
+  );
+  const worldOn = useLab((s) => s.worldMode.on);
   useEffect(() => () => {
     if (flashTimer) {
       clearTimeout(flashTimer);
@@ -116,6 +121,17 @@ function StepsTab() {
                   <span>Jalankan</span>
                 </button>
               )}
+            </div>
+          )}
+          {allDone && worldDef && !worldOn && !inChallenge && (
+            <div className="ready car-ready">
+              <div>
+                <b>Uji di dunia nyata!</b>
+                <span>{worldDef.desc}</span>
+              </div>
+              <button className="btn btn-run" onClick={() => useLab.getState().enterWorld(worldDef.id)}>
+                <span>Mode Dunia</span>
+              </button>
             </div>
           )}
           {allDone && isRobot && !carOn && (

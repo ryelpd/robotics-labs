@@ -58,24 +58,27 @@ export function autoWire() {
   if (autoTimer) return;
   const startMission = useLab.getState().missionId;
   const tried = new Set<number>();
+  let attempts = 0;
   const tick = () => {
     autoTimer = null;
     const s = useLab.getState();
     if (s.missionId !== startMission) return;
     const m = getActiveMission(s);
     const done = stepStatus(m, s.parts, s.wires);
-    // langkah yang pinnya tidak ada dilewati, bukan menghentikan seluruh proses
+    // langkah yang pinnya tidak ada dilewati (bukan menghentikan seluruh proses);
+    // langkah lain boleh dicoba ulang — pin rel breadboard bisa perlu titik lain
+    if (++attempts > m.wires.length * 3) return;
     let i = -1;
     let pins: [string, string] | null = null;
     for (let k = 0; k < done.length; k++) {
       if (done[k] || tried.has(k)) continue;
-      tried.add(k);
       const cand = stepPins(m, k, s.parts, s.wires);
       if (pinOf(s.parts, cand[0]) && pinOf(s.parts, cand[1])) {
         i = k;
         pins = cand;
         break;
       }
+      tried.add(k);
     }
     if (i < 0 || !pins) return;
     s.setPending(null);
@@ -93,16 +96,23 @@ export function autoWireInstant() {
   }
   let s = useLab.getState();
   const m = getActiveMission(s);
-  const tried = new Set<number>();
-  for (let step = 0; step < m.wires.length; step++) {
+  // langkah dengan pin tak dikenal dilewati; langkah lain boleh dicoba ulang (pin rel breadboard
+  // yang pertama dipilih bisa berada di potongan rel lain). Batas iterasi mencegah perulangan tanpa akhir.
+  const bad = new Set<number>();
+  for (let step = 0; step < m.wires.length * 3; step++) {
     s = useLab.getState();
     const done = stepStatus(m, s.parts, s.wires);
-    const i = done.findIndex((d, k) => !d && !tried.has(k));
+    const i = done.findIndex((d, k) => !d && !bad.has(k));
     if (i < 0) break;
-    tried.add(i);
     const [a, b] = stepPins(m, i, s.parts, s.wires);
-    if (!pinOf(s.parts, a) || !pinOf(s.parts, b)) continue;
+    if (!pinOf(s.parts, a) || !pinOf(s.parts, b)) {
+      bad.add(i);
+      continue;
+    }
+    const before = s.wires.length;
     s.addWire(a, b);
+    // kabel ini sudah ada (tidak menambah apa pun) → hindari mencoba pasangan yang sama terus
+    if (useLab.getState().wires.length === before) bad.add(i);
   }
   useLab.getState().setPending(null);
 }

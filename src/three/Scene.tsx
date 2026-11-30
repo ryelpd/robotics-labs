@@ -14,6 +14,7 @@ import { UsbCable } from './parts/Uno';
 import { matTexture, woodTexture } from './textures';
 import { PendingWire, Wires } from './Wires';
 import { CarCamera, CarModel, CarWorld } from './CarScene';
+import { WorldScene } from './WorldScene';
 
 const FOV = 30;
 const BG_DARK = new THREE.Color('#15192b');
@@ -259,6 +260,7 @@ export function Scene() {
   const uno = useLab((s) => Object.values(s.parts).find((p) => p.type === 'uno'));
   const esp32 = useLab((s) => Object.values(s.parts).find((p) => p.type === 'esp32'));
   const carOn = useLab((s) => s.car.on);
+  const worldId = useLab((s) => (s.worldMode.on ? s.worldMode.id : null));
   return (
     <Canvas
       shadows="percentage"
@@ -275,7 +277,9 @@ export function Scene() {
       <SimDriver />
       <Env />
       <Lights />
-      {carOn ? (
+      {worldId ? (
+        <WorldScene key={worldId} id={worldId} />
+      ) : carOn ? (
         <>
           {/* Mode Mobil: robot rakitan berjalan di lapangan */}
           <CarCamera />

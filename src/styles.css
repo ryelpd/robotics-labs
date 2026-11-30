@@ -3241,3 +3241,63 @@ input[type='range']::-moz-range-thumb {
     width: auto;
   }
 }
+
+/* ───────── Mode Dunia ───────── */
+.world-hud {
+  max-height: calc(100% - var(--top) - var(--gap) * 6 - 40px);
+  overflow: auto;
+}
+.world-stats {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.world-stats > div {
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: var(--paper-2);
+  border: 1.5px solid var(--line-2);
+}
+.world-stats dt {
+  font: 600 9.5px/1.2 var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--mute);
+  text-transform: uppercase;
+}
+.world-stats dd {
+  margin: 1px 0 0;
+  font: 700 13px/1.2 var(--pixel);
+  color: var(--ink);
+}
+.world-stats .t-ok { background: #dcfce7; border-color: #16a34a; }
+.world-stats .t-warn { background: #fef9c3; border-color: var(--amber); }
+.world-stats .t-bad { background: #fee2e2; border-color: var(--err); }
+.world-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.world-events li {
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  background: #fff;
+  border-left: 3px solid var(--line-2);
+  color: var(--ink-2);
+}
+.world-events li span {
+  margin-right: 6px;
+  font: 600 10px/1 var(--mono);
+  color: var(--mute);
+}
+.world-events li.t-ok { border-left-color: #16a34a; }
+.world-events li.t-warn { border-left-color: var(--amber); }
+.world-events li.t-bad { border-left-color: var(--err); background: #fef2f2; }
+.world-tip {
+  color: var(--accent);
+}
