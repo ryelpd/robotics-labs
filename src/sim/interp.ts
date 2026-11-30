@@ -14,6 +14,33 @@ export interface Builtin {
   /** bisa memajukan jam jauh (delay, pulseIn…) → jalur generator */
   bl?: boolean;
   argc?: [number, number];
+  /** fn adalah generator (boleh memanggil fungsi sketsa lewat it.invoke) */
+  gen?: boolean;
+  /** menerima nilai JSON apa adanya (tanpa konversi implisit) */
+  json?: boolean;
+  /** argumen yang harus berupa nama fungsi callback */
+  cb?: CallbackSpec;
+  /** kelas objek hasil (ret 'obj') */
+  cls?: string;
+}
+/** bentuk fungsi callback: jenis tiap parameter ('str' teks, 'arr' larik, 'num' angka; 'a|b' = salah satu) */
+export interface CallbackSpec {
+  /** indeks argumen; -1 = argumen terakhir */
+  arg: number;
+  params: string[];
+  /** contoh bentuk yang benar untuk pesan galat */
+  sig: string;
+}
+/** operasi nilai dinamis (JsonVariant ArduinoJson) yang disediakan host */
+export interface VariantOps {
+  /** ref[key] → ref anak */
+  index(ref: any, key: any): any;
+  /** ref = nilai (ty: tipe statis nilai) */
+  set(ref: any, v: any, ty: RT): void;
+  /** konversi implisit ke tipe penyimpanan st ('float', 'int', 'bool', 'String', …, 'dyn') */
+  conv(ref: any, st: string, wide: boolean): any;
+  /** ref | bawaan */
+  orDefault(ref: any, d: any, ty: RT, st: string, wide: boolean): any;
 }
 export interface Method {
   ret: RT | 'same';
@@ -21,6 +48,13 @@ export interface Method {
   ct?: string;
   fn: (self: any, a: any[], it: Interp, n: Node) => any;
   bl?: boolean;
+  /** fn adalah generator (boleh memanggil fungsi sketsa lewat it.invoke) */
+  gen?: boolean;
+  /** tipe hasil diambil dari argumen template: .as<float>() */
+  tret?: boolean;
+  /** menerima argumen template tanpa mengubah tipe hasil: .is<int>() */
+  tmpl?: boolean;
+  cb?: CallbackSpec;
   /** mengubah String di tempat: hasil ditulis balik ke variabel */
   mut?: boolean;
   argc?: [number, number];
@@ -36,6 +70,10 @@ export interface ClassDef {
   header: string;
   make: (a: any[], it: Interp) => any;
   methods: Record<string, Method>;
+  /** objek nilai/referensi: boleh diisi dengan '=' (JsonArray arr = ..., DeserializationError err = ...) */
+  assign?: boolean;
+  /** nilai JSON dinamis: bisa diindeks doc["k"] dan diubah otomatis ke angka/teks */
+  json?: boolean;
 }
 export interface Host {
   fns: Record<string, Builtin>;
@@ -47,6 +85,8 @@ export interface Host {
   kind?: string;
   /** pesan khusus untuk nama yang tidak dikenal (mis. A1 di ESP32) */
   idHints?: Record<string, string>;
+  /** operasi nilai JSON (ArduinoJson) */
+  variant?: VariantOps;
 }
 
 export interface FuncInfo {
@@ -159,8 +199,23 @@ export function toStr(v: any, ty: RT): string {
   }
 }
 
+/** objek pustaka boleh menentukan nilai kebenarannya sendiri (if (err), if (doc["ok"])) */
 const truthy = (v: any): boolean =>
-  typeof v === 'number' ? v !== 0 : typeof v === 'string' ? v.length > 0 : !!v;
+  typeof v === 'number' ? v !== 0
+  : typeof v === 'string' ? v.length > 0
+  : v !== null && typeof v === 'object' && typeof v.toBool === 'function' ? v.toBool()
+  : !!v;
+
+/** larik byte (byte* payload) → teks sampai NUL */
+export function bytesToStr(a: any[], len = a.length): string {
+  let s = '';
+  for (let i = 0; i < len && i < a.length; i++) {
+    const c = a[i] & 0xff;
+    if (c === 0) break;
+    s += String.fromCharCode(c);
+  }
+  return s;
+}
 
 const argS = (v: any, n: Node, i: number): string => toStr(v, n.args[i]?.ty ?? 'str');
 
@@ -218,6 +273,9 @@ const STR_METHODS: Record<string, Method> = {
     fn: (s, a) => (a[0] >= 0 && a[0] < s.length ? s.substring(0, a[0]) + String.fromCharCode(a[1] & 0xff) + s.substring(a[0] + 1) : s),
   },
 };
+// IPAddress.toString() — WiFi.localIP() sudah berupa teks
+const STR_TO_STRING: Method = { ret: 'str', argc: [0, 0], fn: (s) => s };
+Object.defineProperty(STR_METHODS, 'toString', { value: STR_TO_STRING, enumerable: true });
 
 // ───────────────────────── Resolver ─────────────────────────
 
@@ -288,6 +346,33 @@ class Resolver {
       : l ? (dec ? ['long', 'ulong'] : ['long', 'ulong'])
       : dec ? ['int', 'long', 'ulong'] : ['int', 'uint', 'long', 'ulong'];
     return cands.find((c) => fits[c])!;
+  }
+
+  /** nilai JSON dinamis (JsonDocument / JsonVariant / JsonObject / JsonArray) */
+  isJson(n: Node | undefined): boolean {
+    return !!n && n.ty === 'obj' && !!n.cls && !!this.host.classes[n.cls]?.json;
+  }
+  /** konversi implisit nilai JSON ke tipe penyimpanan st ('dyn' = angka/teks apa adanya) */
+  jconv(e: Node, st: string): Node {
+    const ty: RT = st === 'dyn' ? 'obj' : ST_RT[st] ?? 'int';
+    return { k: 'jconv', e, st, ty, ct: st === 'dyn' ? 'obj' : st === 'String' ? 'str' : st, bl: e.bl, line: e.line };
+  }
+  /** argumen pustaka (bukan pustaka JSON) menerima angka/teks biasa */
+  plainArgs(args: Node[]) {
+    for (let i = 0; i < args.length; i++) if (this.isJson(args[i])) args[i] = this.jconv(args[i], 'dyn');
+  }
+  /** periksa bentuk fungsi callback yang diberikan ke pustaka */
+  checkCallback(spec: CallbackSpec, args: Node[], what: string, line: number) {
+    const i = spec.arg < 0 ? args.length - 1 : spec.arg;
+    const a = args[i];
+    if (!a) return;
+    if (a.ty !== 'fn') this.err(`Argumen ke-${i + 1} ${what} harus nama fungsi, contoh: ${spec.sig}`, line);
+    const f: FuncInfo = a.cv;
+    const kind = (p: { st: string; dims: number }) => (p.dims > 0 ? 'arr' : p.st === 'String' ? 'str' : p.st === 'obj' ? 'obj' : 'num');
+    const ok = f.params.length === spec.params.length && f.params.every((p, k) => spec.params[k].split('|').includes(kind(p)));
+    if (!ok) {
+      this.err(`Fungsi '${f.name}' tidak cocok untuk ${what} — bentuknya harus: ${spec.sig.replace('NAMA', f.name)}`, line);
+    }
   }
 
   /** bungkus ekspresi dengan konversi ke String (sesuai tipenya: char → "A", float → "2.50") */
@@ -378,7 +463,16 @@ class Resolver {
     const scope = this.scopes[this.scopes.length - 1];
     if (scope.has(d.name)) this.err(`Variabel '${d.name}' sudah dideklarasikan sebelumnya`, d.line);
     const g = this.scopes.length === 1 || isStatic;
-    if (st === 'obj' && d.init) this.err(`Objek '${d.name}' tidak bisa diisi dengan '='`, d.line);
+    if (st === 'obj' && d.init) {
+      const cd = this.host.classes[d.type.cls];
+      if (!cd?.assign || d.init.k === 'initlist') this.err(`Objek '${d.name}' tidak bisa diisi dengan '='`, d.line);
+      if (d.init.ty !== 'obj' || (!cd.json && d.init.cls !== d.type.cls) || (cd.json && !this.isJson(d.init))) {
+        this.err(`'${d.name}' bertipe ${d.type.cls}, tidak bisa diisi dengan nilai ini`, d.line);
+      }
+      d.oinit = true;
+    } else if (d.init && d.init.k !== 'initlist' && this.isJson(d.init) && !d.dims.length) {
+      d.init = this.jconv(d.init, st); // float t = doc["suhu"];
+    }
     if (d.ctor && st !== 'obj') {
       // int x(5);  → sama dengan int x = 5;
       if (d.ctor.length === 1) d.init = d.ctor[0];
@@ -480,6 +574,7 @@ class Resolver {
         if (!f) this.err("'return' hanya boleh di dalam fungsi", s.line);
         if (s.e) {
           this.rx(s.e);
+          if (this.isJson(s.e) && f.ret !== 'obj' && f.ret !== 'void') s.e = this.jconv(s.e, f.ret);
           if (f.ret === 'String' && s.e.ty !== 'str' && s.e.ty !== 'void' && s.e.ty !== 'arr' && s.e.ty !== 'obj') {
             s.e = this.toStringNode(s.e);
           } else if (f.ret !== 'String' && f.ret !== 'void' && f.ret !== 'obj' && s.e.ty === 'str') {
@@ -551,7 +646,7 @@ class Resolver {
       if (t.rk > 1) this.err(`'${t.name}' bukan variabel, nilainya tidak bisa diubah`, line);
       if (t.isConst) this.err(`'${t.name}' dideklarasikan const, nilainya tidak bisa diubah`, line);
       if (t.ty === 'arr') this.err(`Array '${t.name}' harus diisi per elemen, contoh ${t.name}[0] = ...`, line);
-      if (t.ty === 'obj') this.err(`Objek '${t.name}' tidak bisa diisi dengan '='`, line);
+      if (t.ty === 'obj' && !this.host.classes[t.cls]?.assign) this.err(`Objek '${t.name}' tidak bisa diisi dengan '='`, line);
       return;
     }
     if (t.k === 'index') {
@@ -604,6 +699,7 @@ class Resolver {
       }
       case 'un':
         this.rx(n.e);
+        if (this.isJson(n.e) && n.op !== '!' && n.op !== '&') n.e = this.jconv(n.e, n.op === '~' ? 'long' : 'float');
         if (n.e.ty === 'arr' || n.e.ty === 'void') this.err(`Operator '${n.op}' tidak bisa dipakai pada nilai ini`, n.line);
         n.ty = n.op === '&' ? n.e.ty : n.op === '!' ? 'bool' : n.op === '~' ? 'int' : n.e.ty === 'float' ? 'float' : 'int';
         if (n.op === '~' && n.e.ty === 'float') this.err("Operator '~' hanya untuk bilangan bulat", n.line);
@@ -618,6 +714,22 @@ class Resolver {
       case 'bin': {
         this.rx(n.l);
         this.rx(n.r);
+        if (n.op === '|' && this.isJson(n.l) && !this.isJson(n.r)) {
+          // doc["x"] | 0  → nilai bila ada & bertipe cocok, selain itu nilai bawaan
+          if (n.r.ty === 'void' || n.r.ty === 'arr' || n.r.ty === 'obj') this.err("Nilai bawaan setelah '|' harus angka atau teks", n.line);
+          n.k = 'jdef';
+          n.ty = n.r.ty === 'char' ? 'int' : n.r.ty;
+          n.dst = n.r.ty === 'str' ? 'String' : n.r.ty === 'float' ? 'float' : n.r.ty === 'bool' ? 'bool' : promoteCt(this.ctOf(n.r));
+          n.ct = n.dst === 'String' ? 'str' : n.dst;
+          n.bl = n.l.bl || n.r.bl;
+          break;
+        }
+        if (this.isJson(n.l) || this.isJson(n.r)) {
+          const other = this.isJson(n.l) ? n.r : n.l;
+          const st = this.isJson(other) ? 'dyn' : other.ty === 'str' ? 'String' : 'float';
+          if (this.isJson(n.l)) n.l = this.jconv(n.l, st);
+          if (this.isJson(n.r)) n.r = this.jconv(n.r, st);
+        }
         if (n.l.ty === 'void' || n.r.ty === 'void') this.err('Fungsi void tidak menghasilkan nilai untuk dihitung', n.line);
         const info = this.binInfo(n.op, n.l, n.r, n.line);
         n.m = info.m;
@@ -639,7 +751,29 @@ class Resolver {
       case 'assign': {
         this.rx(n.t);
         this.rx(n.v);
+        if (n.t.k === 'index' && n.t.jidx) {
+          // doc["k"] = nilai
+          if (n.op !== '=') this.err(`Operator '${n.op}' belum didukung pada nilai JSON — tulis doc["k"] = doc["k"].as<int>() + ...`, n.line);
+          if (n.v.ty === 'void' || n.v.ty === 'fn') this.err('Nilai ini tidak bisa disimpan ke dokumen JSON', n.line);
+          if (n.v.ty === 'obj' && !this.isJson(n.v)) this.err('Objek ini tidak bisa disimpan ke dokumen JSON', n.line);
+          n.jset = true;
+          n.ty = 'obj';
+          n.cls = 'JsonVariant';
+          n.bl = n.t.bl || n.v.bl;
+          break;
+        }
+        if (this.isJson(n.v) && n.t.ty !== 'obj') n.v = this.jconv(n.v, n.t.st ?? 'dyn');
         this.checkLvalue(n.t, n.line);
+        if (n.t.ty === 'obj') {
+          if (n.op !== '=' || n.v.ty !== 'obj' || (this.isJson(n.t) !== this.isJson(n.v)) || (!this.isJson(n.t) && n.v.cls !== n.t.cls)) {
+            this.err(`'${n.t.name}' bertipe ${n.t.cls}, tidak bisa diisi dengan nilai ini`, n.line);
+          }
+          n.oset = true;
+          n.ty = 'obj';
+          n.cls = n.t.cls;
+          n.bl = n.t.bl || n.v.bl;
+          break;
+        }
         if (n.v.ty === 'void') this.err('Fungsi void tidak menghasilkan nilai untuk disimpan', n.line);
         n.ty = n.t.ty;
         n.st = n.t.st;
@@ -669,6 +803,10 @@ class Resolver {
         this.rx(n.c);
         this.rx(n.a);
         this.rx(n.b);
+        if (this.isJson(n.a) !== this.isJson(n.b)) {
+          if (this.isJson(n.a)) n.a = this.jconv(n.a, n.b.ty === 'str' ? 'String' : 'dyn');
+          if (this.isJson(n.b)) n.b = this.jconv(n.b, n.a.ty === 'str' ? 'String' : 'dyn');
+        }
         n.ty = n.a.ty === n.b.ty ? n.a.ty
           : n.a.ty === 'str' || n.b.ty === 'str' ? 'str'
           : n.a.ty === 'float' || n.b.ty === 'float' ? 'float' : 'int';
@@ -687,6 +825,7 @@ class Resolver {
           for (let i = n.args.length; i < f.params.length; i++) n.args.push(f.params[i].def);
           for (let i = 0; i < n.args.length; i++) {
             const p = f.params[i];
+            if (this.isJson(n.args[i]) && p.st !== 'obj' && p.dims === 0) n.args[i] = this.jconv(n.args[i], p.st);
             const a = n.args[i];
             if (p.dims > 0 || p.st === 'obj' || a.ty === 'arr' || a.ty === 'obj') continue;
             if (a.ty === 'void') this.err(`Fungsi void tidak menghasilkan nilai untuk argumen ke-${i + 1} ${n.name}()`, n.line);
@@ -708,7 +847,10 @@ class Resolver {
           const want = b.argc[0] === b.argc[1] ? `${b.argc[0]}` : `${b.argc[0]}–${b.argc[1]}`;
           this.err(`${n.name}() butuh ${want} argumen, tetapi diberi ${n.args.length}`, n.line);
         }
+        if (!b.json) this.plainArgs(n.args);
+        if (b.cb) this.checkCallback(b.cb, n.args, `${n.name}()`, n.line);
         n.b = b;
+        if (b.ret === 'obj' && b.cls) n.cls = b.cls;
         n.ty = b.ret === 'same' ? n.args[0]?.ty ?? 'int'
           : b.ret === 'num' ? (n.args.some((a: Node) => a.ty === 'float') ? 'float' : 'int')
           : b.ret;
@@ -726,7 +868,7 @@ class Resolver {
         for (const a of n.args) { this.rx(a); bl = bl || a.bl; }
         let m: Method | undefined;
         if (n.obj.ty === 'str') {
-          m = STR_METHODS[n.name];
+          m = Object.prototype.hasOwnProperty.call(STR_METHODS, n.name) ? STR_METHODS[n.name] : undefined;
           if (!m) this.err(`String tidak punya fungsi .${n.name}()`, n.line);
           if (m.mut) {
             if (n.obj.k !== 'id' || n.obj.rk > 1) this.err(`.${n.name}() hanya bisa dipanggil pada variabel String`, n.line);
@@ -734,7 +876,8 @@ class Resolver {
             n.wb = true;
           }
         } else if (n.obj.ty === 'obj') {
-          m = this.host.classes[n.obj.cls]?.methods[n.name];
+          const ms = this.host.classes[n.obj.cls]?.methods;
+          m = ms && Object.prototype.hasOwnProperty.call(ms, n.name) ? ms[n.name] : undefined;
           if (!m) {
             const what = n.field ? `data .${n.name}` : `fungsi .${n.name}()`;
             this.err(`${n.obj.cls} tidak punya ${what}${this.suggestMethod(n.obj.cls, n.name)}`, n.line);
@@ -747,9 +890,21 @@ class Resolver {
         if (m.argc && (n.args.length < m.argc[0] || n.args.length > m.argc[1])) {
           this.err(`.${n.name}() diberi ${n.args.length} argumen — jumlahnya tidak sesuai`, n.line);
         }
+        if (!(n.obj.ty === 'obj' && this.host.classes[n.obj.cls]?.json)) this.plainArgs(n.args);
+        if (m.cb) this.checkCallback(m.cb, n.args, `.${n.name}()`, n.line);
+        if (n.targ && !m.tret && !m.tmpl) this.err(`.${n.name}<...>() tidak memakai argumen template`, n.line);
         n.m = m;
         n.ty = m.ret === 'same' ? n.args[0]?.ty ?? 'int' : m.ret;
         if (m.ct) n.ct = m.ct;
+        if (m.tret && n.targ) {
+          if (n.targ.cls) {
+            n.ty = 'obj';
+            n.cls = n.targ.cls;
+          } else {
+            n.ty = ST_RT[n.targ.base] ?? 'int';
+            n.ct = n.targ.base === 'String' ? 'str' : n.targ.base;
+          }
+        }
         if (m.ret === 'obj' && m.cls) n.cls = m.cls;
         if (m.ret === 'arr') {
           n.st = m.st ?? 'byte';
@@ -766,6 +921,19 @@ class Resolver {
         if (n.obj.k === 'id' && n.obj.cz) {
           n.obj.cz = false;
           n.carr = true;
+        }
+        if (this.isJson(n.obj)) {
+          // doc["kunci"] / arr[0] → JsonVariant
+          if (this.isJson(n.idx)) n.idx = this.jconv(n.idx, 'dyn');
+          else if (n.idx.ty !== 'str' && !isNum(n.idx.ty)) this.err('Kunci JSON harus berupa teks atau angka', n.line);
+          n.jidx = true;
+          n.ty = 'obj';
+          n.cls = 'JsonVariant';
+          n.st = 'obj';
+          n.dims = 0;
+          n.ct = 'obj';
+          n.bl = n.obj.bl || n.idx.bl;
+          break;
         }
         if (n.obj.ty === 'arr') {
           n.st = n.obj.st;
@@ -784,6 +952,7 @@ class Resolver {
         break;
       case 'cast':
         this.rx(n.e);
+        if (this.isJson(n.e)) n.e = this.jconv(n.e, n.type.base === 'obj' ? 'dyn' : n.type.base);
         n.st = n.type.base;
         n.from = n.e.ty;
         n.ty = ST_RT[n.st] ?? 'int';
@@ -889,6 +1058,11 @@ export class Interp {
       if (n.op === '+') return this.capStr(toStr(a, n.lt) + toStr(b, n.rt));
     }
     const at: AT | undefined = n.at;
+    if (!at && n.m === 'c') {
+      // objek pustaka yang bisa dibandingkan (err == DeserializationError::Ok)
+      if (a !== null && typeof a === 'object' && typeof a.toCmp === 'function') a = a.toCmp();
+      if (b !== null && typeof b === 'object' && typeof b.toCmp === 'function') b = b.toCmp();
+    }
     // "usual arithmetic conversions": kedua operand diubah ke tipe bersama
     if (at && at !== 'f') {
       a = wrapAt(at, a);
@@ -944,7 +1118,7 @@ export class Interp {
   }
 
   cast(n: Node, v: any): any {
-    if (n.st === 'String') return toStr(v, n.from);
+    if (n.st === 'String') return Array.isArray(v) ? bytesToStr(v) : toStr(v, n.from);
     if (n.from === 'str') return coerce(n.st, parseFloat(v) || 0, this.wide);
     return coerce(n.st, v, this.wide);
   }
@@ -969,7 +1143,43 @@ export class Interp {
     return s + '\0'.repeat(cap - s.length);
   }
 
+  variant(): VariantOps {
+    const v = this.host.variant;
+    if (!v) throw this.rte('Nilai JSON tidak didukung di papan ini');
+    return v;
+  }
+
+  /**
+   * Panggil fungsi sketsa sebagai callback dari dalam pustaka (server.handleClient(), client.loop()…).
+   * Dipakai dari Builtin/Method bertanda gen: `yield* it.invoke(f, args)`.
+   */
+  *invoke(f: FuncInfo, args: any[]): G<any> {
+    const line = this.line;
+    const r = yield* this.callG(f, args);
+    this.line = line;
+    return r;
+  }
+
+  /** tulis ke argumen keluaran (String json; serializeJson(doc, json)) — variabel String atau larik char */
+  assignTo(target: Node, v: string): boolean {
+    if (target.k !== 'id' || target.rk > 1 || target.ty !== 'str') return false;
+    if (target.isConst) throw this.rte(`'${target.name}' dideklarasikan const, isinya tidak bisa diubah`);
+    const cur = this.getVar(target);
+    if (target.cz) this.setVar(target, this.fitCarr(v, (cur as string).length));
+    else this.setVar(target, this.capStr(v));
+    return true;
+  }
+
+  /** jalankan generator pustaka sampai selesai (jalur sinkron; titik jeda diabaikan) */
+  drain(g: Generator<any, any, any>): any {
+    for (;;) {
+      const x = g.next();
+      if (x.done) return x.value;
+    }
+  }
+
   loadIndex(n: Node, arr: any, idx: number): any {
+    if (n.jidx) return this.variant().index(arr, idx);
     idx = idx | 0;
     if (n.sidx) {
       if (n.carr) this.cbounds(arr, idx);
@@ -991,6 +1201,15 @@ export class Interp {
   /** simpan ke target assignment (id atau index), kembalikan nilai tersimpan */
   store(n: Node, arr: any, idx: number, v: any): any {
     const t = n.t;
+    if (n.jset) {
+      const ref = this.variant().index(arr, idx);
+      this.variant().set(ref, v, n.v.ty);
+      return ref;
+    }
+    if (n.oset) {
+      this.setVar(t, v);
+      return v;
+    }
     if (t.k === 'id') {
       if (n.carr) {
         const cur: string = this.getVar(t);
@@ -1102,15 +1321,20 @@ export class Interp {
         const a = n.args;
         const args = new Array(a.length);
         for (let i = 0; i < a.length; i++) args[i] = this.ev(a[i]);
-        return n.b.fn(args, this, n);
+        return n.b.gen ? this.drain(n.b.fn(args, this, n)) : n.b.fn(args, this, n);
       }
       case 'method': {
         const self = this.ev(n.obj);
         const a = n.args;
         const args = new Array(a.length);
         for (let i = 0; i < a.length; i++) args[i] = this.ev(a[i]);
+        if (n.m.gen) return this.drain(n.m.fn(self, args, this, n));
         return this.callMethod(n, self, args);
       }
+      case 'jconv':
+        return this.variant().conv(this.ev(n.e), n.st, this.wide);
+      case 'jdef':
+        return this.variant().orDefault(this.ev(n.l), this.ev(n.r), n.r.ty, n.dst, this.wide);
       case 'index':
         return this.loadIndex(n, this.ev(n.obj), this.ev(n.idx));
       case 'cast':
@@ -1139,7 +1363,7 @@ export class Interp {
           this.line = n.line;
           return r;
         }
-        const r = n.b.fn(args, this, n);
+        const r = n.b.gen ? yield* n.b.fn(args, this, n) : n.b.fn(args, this, n);
         if (this.clock >= this.deadline) yield;
         return r;
       }
@@ -1148,9 +1372,16 @@ export class Interp {
         const a = n.args;
         const args = new Array(a.length);
         for (let i = 0; i < a.length; i++) args[i] = a[i].bl ? yield* this.evg(a[i]) : this.ev(a[i]);
-        const r = this.callMethod(n, self, args);
+        const r = n.m.gen ? yield* n.m.fn(self, args, this, n) : this.callMethod(n, self, args);
         if (this.clock >= this.deadline) yield;
         return r;
+      }
+      case 'jconv':
+        return this.variant().conv(yield* this.evg(n.e), n.st, this.wide);
+      case 'jdef': {
+        const l = n.l.bl ? yield* this.evg(n.l) : this.ev(n.l);
+        const r = n.r.bl ? yield* this.evg(n.r) : this.ev(n.r);
+        return this.variant().orDefault(l, r, n.r.ty, n.dst, this.wide);
       }
       case 'bin': {
         const l = n.l.bl ? yield* this.evg(n.l) : this.ev(n.l);
@@ -1274,7 +1505,7 @@ export class Interp {
       }
       val = txt + '\0'.repeat(cap - txt.length);
     } else if (d.st === 'obj') {
-      val = this.host.classes[d.cls].make(ctor ?? [], this);
+      val = d.oinit ? init : this.host.classes[d.cls].make(ctor ?? [], this);
     } else if (d.st === 'String') {
       val = init === undefined ? '' : d.sconv ? toStr(init, d.sconv) : init;
     } else {

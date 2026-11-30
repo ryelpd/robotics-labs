@@ -199,8 +199,11 @@ interface LabState {
   car: CarState;
   /** Mode Dunia: rangkaian diuji di dunia nyata tiruan (rel kereta, persimpangan, …) */
   worldMode: WorldModeState;
+  /** ponsel virtual (browser web server ESP32 & dashboard MQTT) */
+  phoneOpen: boolean;
 
   enterLab(missionId?: string): void;
+  setPhoneOpen(open: boolean): void;
   enterWorld(id: string): void;
   exitWorld(): void;
   setWorldCam(cam: string): void;
@@ -307,6 +310,7 @@ export const useLab = create<LabState>((set, get) => ({
   bestScores: loadScores(),
   car: { on: false, world: 'track', control: 'code', cam: 'chase' },
   worldMode: { on: false, id: null, cam: null },
+  phoneOpen: false,
   usb: true,
   railMin: false,
   panelMin: false,
@@ -520,6 +524,10 @@ export const useLab = create<LabState>((set, get) => ({
     }
     if (p.control && p.control !== s.car.control) resetDrive();
     set({ car: next });
+  },
+
+  setPhoneOpen(phoneOpen) {
+    set({ phoneOpen });
   },
 
   setGrading(grading) {

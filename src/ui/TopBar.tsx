@@ -40,6 +40,8 @@ export function TopBar() {
   const light = useLab((s) => s.light);
   const canAuto = useLab((s) => s.stepsDone.some((d) => !d));
   const hasWires = useLab((s) => s.wires.length > 0);
+  const hasEsp = useLab((s) => s.order.some((id) => s.parts[id]?.type === 'esp32'));
+  const phoneOpen = useLab((s) => s.phoneOpen);
   const st = useLab.getState;
   const challengeId = useLab((s) => s.challengeId);
   const m = getActiveMission({ missionId, customMission });
@@ -111,6 +113,17 @@ export function TopBar() {
             <IcTop size={15} />
           </button>
         </div>
+        {hasEsp && (
+          <button
+            className={`btn btn-phone ${phoneOpen ? 'is-on' : ''}`}
+            onClick={() => st().setPhoneOpen(!phoneOpen)}
+            title="Ponsel virtual: buka web server ESP32 & dashboard MQTT"
+          >
+            {/* ikon bukan <span> agar tetap tampil saat label disembunyikan di layar sempit */}
+            <i className="ic-emoji" aria-hidden>📱</i>
+            <span>Ponsel</span>
+          </button>
+        )}
         <button className="btn btn-icon" onClick={() => st().reframe(null)} title="Bingkai ulang kamera">
           <IcFrame size={15} />
         </button>
