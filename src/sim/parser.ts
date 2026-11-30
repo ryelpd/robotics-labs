@@ -7,6 +7,8 @@ export interface TypeSpec {
   cls?: string;
   isConst: boolean;
   isStatic: boolean;
+  /** jumlah * pada parameter (byte* payload → larik) */
+  ptr?: number;
 }
 
 // AST dibuat longgar (any) supaya resolver bisa menempelkan anotasi.
@@ -60,6 +62,8 @@ function normalizeType(words: string[]): string {
 class Parser {
   i = 0;
   enumTypes = new Set<string>();
+  /** sedang membaca daftar parameter: pointer angka (byte* payload) boleh, diperlakukan sebagai larik */
+  inParams = false;
 
   constructor(
     private toks: Tok[],
@@ -127,6 +131,17 @@ class Parser {
         }
         cls = t.v;
         this.i++;
+        // argumen template diabaikan: StaticJsonDocument<256>
+        if (this.isOp('<')) {
+          let depth = 0;
+          do {
+            if (this.tk.t === 'eof') this.fail(`Tanda '<' pada tipe ${t.v}<...> tidak ditutup dengan '>'`, line);
+            if (this.isOp('<')) depth++;
+            else if (this.isOp('>')) depth--;
+            else if (this.isOp('>>')) depth -= 2;
+            this.i++;
+          } while (depth > 0);
+        }
         continue;
       }
       break;
@@ -137,7 +152,9 @@ class Parser {
     while (this.isOp('*')) { this.i++; ptr++; while (this.isId('const')) this.i++; }
     if (ptr) {
       if (base === 'char' && ptr === 1) base = 'String';
-      else this.fail('Pointer (*) belum didukung di simulator ini', line);
+      else if (this.inParams && ptr === 1 && base !== 'obj' && base !== 'void' && base !== 'String') {
+        return { base, cls, isConst, isStatic, ptr: 1 };
+      } else this.fail('Pointer (*) belum didukung di simulator ini', line);
     }
     return { base, cls, isConst, isStatic };
   }
@@ -186,12 +203,18 @@ class Parser {
     if (this.eat(')')) return params;
     if (this.isId('void') && this.isOp(')', this.peek())) { this.i += 2; return params; }
     do {
-      const type = this.parseType();
+      this.inParams = true;
+      let type: TypeSpec;
+      try {
+        type = this.parseType();
+      } finally {
+        this.inParams = false;
+      }
       if (this.eat('&') && type.base !== 'obj' && type.base !== 'String') {
         this.fail('Parameter referensi (&) belum didukung untuk tipe angka');
       }
       const name = this.tk.t === 'id' && !RESERVED.has(this.tk.v) ? this.next().v : `_p${params.length}`;
-      let dims = 0;
+      let dims = type.ptr ?? 0;
       while (this.eat('[')) {
         if (!this.isOp(']')) this.parseAssign();
         this.expect(']');
@@ -346,6 +369,18 @@ class Parser {
         case 'for': {
           this.i++;
           this.expect('(', "setelah 'for'");
+          // for (JsonVariant v : arr) — perulangan rentang C++11
+          for (let k = this.i, d = 0, q = 0; k < this.toks.length; k++) {
+            const x = this.toks[k];
+            if (x.t === 'eof' || (x.t === 'op' && x.v === ';')) break;
+            if (x.t === 'op' && x.v === '?') { q++; continue; }
+            if (x.t === 'op' && x.v === ':' && q > 0) { q--; continue; }
+            if (x.t === 'op' && (x.v === '(' || x.v === '[')) d++;
+            else if (x.t === 'op' && (x.v === ')' || x.v === ']')) { if (d-- === 0) break; }
+            else if (x.t === 'op' && x.v === ':' && d === 0) {
+              this.fail('Perulangan for (x : daftar) belum didukung — pakai indeks, contoh: for (int i = 0; i < arr.size(); i++) { ... arr[i] ... }');
+            }
+          }
           let init: Node | undefined;
           if (this.isOp(';')) this.i++;
           else if (this.isTypeStart(this.tk)) init = this.parseDeclStmt();
@@ -531,6 +566,24 @@ class Parser {
         const name = this.tk;
         if (name.t !== 'id') this.fail("Diharapkan nama fungsi atau data setelah '.'");
         this.i++;
+        // fungsi template: doc["x"].as<float>(), arr.add<JsonObject>(), v.is<int>()
+        if (this.isOp('<') && this.isTypeStart(this.peek())) {
+          const save = this.i;
+          let targ: TypeSpec | undefined;
+          try {
+            this.i++;
+            targ = this.parseType();
+            if (!this.eat('>') || !this.isOp('(')) targ = undefined;
+          } catch {
+            targ = undefined;
+          }
+          if (targ) {
+            this.i++;
+            e = { k: 'method', obj: e, name: name.v, args: this.parseArgs(), targ, line: t.line };
+            continue;
+          }
+          this.i = save;
+        }
         // `.nama` tanpa kurung = membaca data anggota objek pustaka (mis. mfrc522.uid.size)
         if (this.eat('(')) e = { k: 'method', obj: e, name: name.v, args: this.parseArgs(), line: t.line };
         else e = { k: 'method', obj: e, name: name.v, args: [], field: true, line: t.line };
@@ -581,11 +634,20 @@ class Parser {
         return { k: 'cast', type, e: args[0], line };
       }
       this.i++;
+      // Kelas::NAMA (mis. DeserializationError::Ok) → satu nama konstanta
+      if (this.isOp('::') && this.peek().t === 'id') {
+        const name = `${t.v}::${this.peek().v}`;
+        this.i += 2;
+        return { k: 'id', name, line };
+      }
       if (this.isOp('(')) {
         this.i++;
         return { k: 'call', name: t.v, args: this.parseArgs(), line };
       }
       return { k: 'id', name: t.v, line };
+    }
+    if (t.t === 'op' && t.v === '[') {
+      this.fail('Fungsi lambda [](){ ... } belum didukung — tulis fungsi biasa lalu berikan namanya, contoh: server.on("/", handleRoot);');
     }
     if (t.t === 'eof') this.fail('Sketsa berakhir sebelum pernyataan selesai', this.prevLine());
     this.fail(`Tanda '${t.v}' tidak diharapkan di sini`);

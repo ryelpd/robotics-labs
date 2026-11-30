@@ -10,6 +10,7 @@ import { SidePanel } from './ui/SidePanel';
 import { TopBar } from './ui/TopBar';
 import { CarHud } from './ui/CarHud';
 import { WorldHud } from './ui/WorldHud';
+import { PhonePanel } from './ui/PhonePanel';
 
 // Meja 3D (three.js + R3F) dimuat terpisah agar halaman beranda tampil lebih cepat.
 const Scene = lazy(() => import('./three/Scene').then((m) => ({ default: m.Scene })));
@@ -126,6 +127,7 @@ export function App() {
           <RobotMap />
           <CarHud />
           <WorldHud />
+          {!isStage && <PhonePanel />}
           <Toast />
           {!carOn && <div className="legend">seret: putar · klik kanan: geser · gulir: zoom</div>}
         </main>

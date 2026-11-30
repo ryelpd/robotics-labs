@@ -14,14 +14,19 @@
 - **2 Papan Mikrokontroler**
   - **Arduino Uno R3** (ATmega328P, logika 5 V, ADC 10-bit, PWM, I²C `A4/A5`).
   - **ESP32 DevKit V1** (30-pin, logika 3,3 V, ADC 12-bit, I²C `D21/D22`, SPI `D18/D19/D23`, simulasi `WiFi` & `HTTPClient` GET/POST dengan balasan server yang bisa diatur).
+- **ESP32 IoT sungguhan + Ponsel Virtual**
+  - Pustaka standar: **ArduinoJson** (`JsonDocument`, `serializeJson`/`deserializeJson`, nilai bawaan `|`), **WebServer** (ESP32 menyajikan halaman web, `server.on`, `server.arg`), dan **PubSubClient** (MQTT: publish, subscribe, callback `byte* payload`).
+  - Tombol **📱 Ponsel** membuka ponsel virtual: aplikasi **Browser** menampilkan halaman dari ESP32 (HTML disanitasi, tautan & form diteruskan ke papan) dan aplikasi **MQTT** berisi topik, grafik nilai, tombol ON/OFF, dan form kirim pesan ke broker lokal.
+  - Fungsi sebagai callback, `strcmp`/`atoi`/`sprintf`/`dtostrf`, dan galat berbahasa Indonesia untuk pola yang belum didukung (lambda, range-for).
 - **31 Komponen & Modul**
   - **Papan**: Arduino Uno R3, ESP32 DevKit V1, Breadboard 280 lubang.
   - **Keluaran**: LED 5 mm, LED RGB, Buzzer Piezo (WebAudio), LCD 16×2 I²C, 7-Segment 4-Digit (TM1637), OLED 128×64 I²C (SSD1306), Cincin NeoPixel 12-LED (WS2812B).
   - **Masukan**: Tombol tekan, Potensiometer 10 kΩ, Keypad Matriks 4×4, Joystick Analog 2-Sumbu (KY-023), Pembaca RFID RC522 (SPI, kartu virtual).
   - **Sensor**: Ultrasonik (HC-SR04), Sensor Cahaya (LDR), Suhu & Kelembapan (DHT11), Sensor Gerak PIR (HC-SR501), Sensor Garis IR (TCRT5000), Pot Bunga & Sensor Kelembapan Tanah (YL-69), Sensor Gas MQ-2 (dengan masa pemanasan), Sensor Hujan (FC-37 + LM393), Timbangan Load Cell + HX711.
   - **Aktuator & Daya**: Servo SG90/MG996R (berbagai horn), Motor Gir TT + Roda, Driver Motor L298N, Relay 1-Channel 5V (`COM/NO/NC`), Pompa Air Mini 5V, Motor Stepper 28BYJ-48 + ULN2003, Kotak Baterai 4×AA.
-- **46 Skenario Terpandu + Mode Eksperimen Bebas**
+- **49 Skenario Terpandu + Mode Eksperimen Bebas**
   - Mulai dari *Halo, LED*, *Lampu Lalu Lintas*, *Piano Mini*, hingga *Robot Penghindar Rintangan*, *Robot Pengikut Garis (Line Follower)*, *Kunci Brankas Pintar*, *Stasiun Cuaca IoT (ESP32)*, *Smart Greenhouse IoT*, dan *Penyiram Pot Bunga Otomatis*.
+  - IoT (47–49): *Saklar Lampu lewat Web*, *Dashboard MQTT Rumah*, *Papan Info Cuaca (JSON)*.
   - Skenario dunia nyata (31–46): *Monitor Tandon Air*, *Inkubator Telur*, *Lampu Koridor Hemat Energi*, *Alarm Rumah dengan PIN*, *Penyeberangan untuk Tunanetra*, *Kipas Termostat*, *Timer Dapur*, *Lengan Pan-Tilt*, *Peringatan Dini Banjir (ESP32)*, *Bel Pintu Pintar (ESP32)*, *Saklar Lampu Jarak Jauh (ESP32)*, *Detektor Kebocoran Gas LPG*, *Atap Jemuran Otomatis*, *Absensi RFID*, *Dispenser Pakan*, dan *Tirai Jendela Otomatis*.
 - **Mode Tantangan dengan Penilaian Otomatis**
   - 9 tantangan pemrograman bernilai (T1–T9): kedipan tepat 2 Hz, SOS Morse, jadwal lampu lalu lintas, peredup terbalik, sensor parkir 3 zona, termometer dengan peringatan, penghitung tombol (deteksi tepi), servo penyapu, dan kirim data cuaca ESP32 (JSON + `millis()`).
@@ -81,6 +86,7 @@ Aplikasi akan berjalan di `http://127.0.0.1:5173/` (atau port berikutnya jika su
 | `npm run test:missions` | Test misi 31–41 (`scripts/missions-extra-test.ts`) |
 | `npm run test:car` | Test Mode Mobil: pagar dunia, setir manual, line follower & penghindar di dunia 3D (`scripts/car-test.ts`) |
 | `npm run test:worlds` | Test Mode Dunia: tiap dunia dijalankan bersama sketsa misinya, termasuk sketsa yang sengaja salah (`scripts/worlds-test.ts`, `world-a-test.ts`, `world-b-test.ts`) |
+| `npm run test:iot` | Test jaringan tiruan, sanitasi HTML, pustaka ESP32 IoT, dan misi 47–49 (`scripts/net-test.ts`, `iot-engine-test.ts`, `iot-missions-test.ts`) |
 | `npm run test:challenges` | Test penilai: solusi acuan 100%, kode awal & varian salah gagal (`scripts/challenges-test.ts`) |
 | `npm test` | Typecheck + seluruh suite test di atas |
 

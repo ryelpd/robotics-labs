@@ -2,6 +2,7 @@
 import type { PartType } from './catalog';
 import { MISSIONS_C } from './missions-c';
 import { EXTRA_MISSIONS } from './missions-extra';
+import { MISSIONS_IOT } from './missions-iot';
 
 export interface MissionPart {
   id: string;
@@ -2597,11 +2598,11 @@ void loop() {
   },
 ];
 
-/** semua misi terpandu (01–46) lalu mode bebas di urutan terakhir */
+/** semua misi terpandu (01–49) lalu mode bebas di urutan terakhir */
 export const MISSIONS: Mission[] = (() => {
   const free = BASE_MISSIONS.filter((m) => m.level === 'Bebas');
   const guided = BASE_MISSIONS.filter((m) => m.level !== 'Bebas');
-  return [...guided, ...EXTRA_MISSIONS, ...MISSIONS_C, ...free];
+  return [...guided, ...EXTRA_MISSIONS, ...MISSIONS_C, ...MISSIONS_IOT, ...free];
 })();
 
 export const missionById = (id: string): Mission => MISSIONS.find((m) => m.id === id) ?? MISSIONS[0];
