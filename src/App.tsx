@@ -8,6 +8,7 @@ import { Palette } from './ui/Palette';
 import { RobotMap } from './ui/RobotMap';
 import { SidePanel } from './ui/SidePanel';
 import { TopBar } from './ui/TopBar';
+import { CarHud } from './ui/CarHud';
 
 // Meja 3D (three.js + R3F) dimuat terpisah agar halaman beranda tampil lebih cepat.
 const Scene = lazy(() => import('./three/Scene').then((m) => ({ default: m.Scene })));
@@ -66,13 +67,14 @@ function useKeys() {
       }
       if (e.key === 'Escape') {
         if (s.missionsOpen) s.setMissionsOpen(false);
+        else if (s.car.on && !typing) s.exitCar();
         else if (!typing) {
           if (s.pending) s.setPending(null);
           else if (s.sel) s.select(null);
         }
         return;
       }
-      if (typing) return;
+      if (typing || s.car.on) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (s.sel?.kind === 'wire') s.removeWire(s.sel.id);
         else if (s.sel?.kind === 'part') s.removePart(s.sel.id);
@@ -91,6 +93,7 @@ export function App() {
   const railMin = useLab((s) => s.railMin);
   const panelMin = useLab((s) => s.panelMin);
   const embed = useLab((s) => s.embed);
+  const carOn = useLab((s) => s.car.on);
   if (screen === 'landing' && !embed.active) {
     return <Landing />;
   }
@@ -98,6 +101,7 @@ export function App() {
   const missionsLocked = embed.active && embed.hideMissions;
   const cls = [
     'app',
+    carOn ? 'car-on' : '',
     railMin ? 'rail-min' : '',
     panelMin ? 'panel-min' : '',
     embed.active ? `embed-active embed-${embed.ui}` : '',
@@ -115,11 +119,12 @@ export function App() {
               <Scene />
             </Suspense>
           </StageBoundary>
-          <HintPill />
-          <Inspector />
+          {!carOn && <HintPill />}
+          {!carOn && <Inspector />}
           <RobotMap />
+          <CarHud />
           <Toast />
-          <div className="legend">seret: putar · klik kanan: geser · gulir: zoom</div>
+          {!carOn && <div className="legend">seret: putar · klik kanan: geser · gulir: zoom</div>}
         </main>
         {!isStage && <SidePanel />}
       </div>

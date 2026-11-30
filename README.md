@@ -27,6 +27,10 @@
   - 9 tantangan pemrograman bernilai (T1–T9): kedipan tepat 2 Hz, SOS Morse, jadwal lampu lalu lintas, peredup terbalik, sensor parkir 3 zona, termometer dengan peringatan, penghitung tombol (deteksi tepi), servo penyapu, dan kirim data cuaca ESP32 (JSON + `millis()`).
   - Tombol **Periksa jawaban** menjalankan kode siswa di simulasi terpisah (Web Worker) dengan skenario uji, lalu memberi nilai per kriteria beserta angka terukur dan petunjuk perbaikan. Nilai terbaik tersimpan di browser.
   - Bisa dipakai LMS: embed `?challenge=<id>`, perintah `grade()`, dan event `grade`; atau dinilai tanpa browser lewat `gradeChallenge()` di core.
+- **Mode Mobil 3D**
+  - Setelah robot dua roda selesai dirakit, tombol **Jadikan Mobil** mengubah rakitan di meja (papan, L298N, baterai, motor, sonar, sensor IR) menjadi mobil yang benar-benar berjalan di lapangan 3D berpagar: **lintasan garis** atau **arena rintangan**.
+  - Tiga sumber kendali: **Kode** (sketsa yang menyetir), **Setir manual** (W A S D / panah / d-pad, mengambil alih motor seperti mobil RC), dan **Remote Serial** (tombol dikirim sebagai `w/a/s/d/x` ke sketsa).
+  - Kamera kejar atau tampak atas, jejak lintasan, telemetri kecepatan/jarak/sonar/IR, dan deteksi tabrakan.
 - **Fisika Umpan Balik**
   - Aktuator memengaruhi sensor: pompa mengisi tandon (jarak HC-SR04 mengecil), lampu pemanas & kipas mengubah suhu DHT, kipas exhaust membuang gas MQ-2, servo pintu pakan menambah berat di timbangan, pompa membasahi tanah.
 - **Engine Simulasi C++ & Rangkaian Mandiri**
@@ -71,6 +75,7 @@ Aplikasi akan berjalan di `http://127.0.0.1:5173/` (atau port berikutnya jika su
 | `npm run test:core` | Menjalankan suite test headless core multi-sesi (`scripts/core-test.ts`) |
 | `npm run test:components` | Test komponen tambahan, fisika umpan balik, & misi 42–46 (`scripts/components-test.ts`) |
 | `npm run test:missions` | Test misi 31–41 (`scripts/missions-extra-test.ts`) |
+| `npm run test:car` | Test Mode Mobil: pagar dunia, setir manual, line follower & penghindar di dunia 3D (`scripts/car-test.ts`) |
 | `npm run test:challenges` | Test penilai: solusi acuan 100%, kode awal & varian salah gagal (`scripts/challenges-test.ts`) |
 | `npm test` | Typecheck + seluruh suite test di atas |
 

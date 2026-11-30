@@ -34,6 +34,8 @@ export class RobotSim {
   track = false;
   lineL = false;
   lineR = false;
+  /** dinding pembatas di sekeliling lintasan (dipakai Mode Mobil agar mobil tidak keluar dunia) */
+  walls = false;
   /** jarak sonar di arena (cm) */
   dist = 400;
   hit = false;
@@ -67,8 +69,17 @@ export class RobotSim {
     this.vr = 0;
     this.odo = 0;
     this.trail = [this.x, this.y];
-    this.dist = this.arena ? this.sonar() : 400;
+    this.dist = this.bounded ? this.sonar() : 400;
     this.updateSensors();
+  }
+
+  /** dunia berdinding: arena (dinding + rintangan) atau lintasan berpagar */
+  get bounded(): boolean {
+    return this.arena || (this.track && this.walls);
+  }
+
+  private get boxes() {
+    return this.arena ? ARENA.boxes : NO_BOXES;
   }
 
   /** jarak yang "dilihat" HC-SR04 di hidung robot (berkas ±8°) */
@@ -76,7 +87,7 @@ export class RobotSim {
     const ox = this.x + Math.cos(this.th) * (BODY_R - 1);
     const oy = this.y + Math.sin(this.th) * (BODY_R - 1);
     let d = Infinity;
-    for (const off of [-0.14, -0.07, 0, 0.07, 0.14]) d = Math.min(d, ray(ox, oy, this.th + off));
+    for (const off of [-0.14, -0.07, 0, 0.07, 0.14]) d = Math.min(d, ray(ox, oy, this.th + off, this.boxes));
     return Math.max(2, Math.min(400, d));
   }
 
@@ -87,7 +98,7 @@ export class RobotSim {
     this.vl = vl;
     this.vr = vr;
     if (Math.abs(vl) < 0.01 && Math.abs(vr) < 0.01) {
-      if (this.arena) this.dist = this.sonar();
+      if (this.bounded) this.dist = this.sonar();
       this.updateSensors();
       return;
     }
@@ -98,11 +109,12 @@ export class RobotSim {
     else if (this.th < -Math.PI) this.th += Math.PI * 2;
     const nx = this.x + Math.cos(this.th) * v * dt;
     const ny = this.y + Math.sin(this.th) * v * dt;
-    if (this.arena) {
+    if (this.bounded) {
       // geser sepanjang dinding bila menabrak
-      if (!blocked(nx, ny)) { this.x = nx; this.y = ny; this.hit = false; }
-      else if (!blocked(nx, this.y)) { this.x = nx; this.hit = true; }
-      else if (!blocked(this.x, ny)) { this.y = ny; this.hit = true; }
+      const bx = this.boxes;
+      if (!blocked(nx, ny, bx)) { this.x = nx; this.y = ny; this.hit = false; }
+      else if (!blocked(nx, this.y, bx)) { this.x = nx; this.hit = true; }
+      else if (!blocked(this.x, ny, bx)) { this.y = ny; this.hit = true; }
       else this.hit = true;
       this.dist = this.sonar();
     } else {
@@ -150,10 +162,13 @@ export function stepRobot(dt: number, rpmL: number, rpmR: number) {
   robot.step(dt, rpmL, rpmR);
 }
 
-function blocked(x: number, y: number): boolean {
+type Box = { x: number; y: number; w: number; h: number };
+const NO_BOXES: Box[] = [];
+
+function blocked(x: number, y: number, boxes: Box[]): boolean {
   const lim = ARENA.half - BODY_R;
   if (x < -lim || x > lim || y < -lim || y > lim) return true;
-  for (const b of ARENA.boxes) {
+  for (const b of boxes) {
     const cx = Math.max(b.x - b.w / 2, Math.min(x, b.x + b.w / 2));
     const cy = Math.max(b.y - b.h / 2, Math.min(y, b.y + b.h / 2));
     if ((x - cx) ** 2 + (y - cy) ** 2 < BODY_R * BODY_R) return true;
@@ -184,7 +199,7 @@ function rayBox(ox: number, oy: number, dx: number, dy: number, x0: number, y0: 
   return Math.max(0, tmin);
 }
 
-function ray(ox: number, oy: number, ang: number): number {
+function ray(ox: number, oy: number, ang: number, boxes: Box[]): number {
   const dx = Math.cos(ang);
   const dy = Math.sin(ang);
   const h = ARENA.half;
@@ -194,10 +209,12 @@ function ray(ox: number, oy: number, ang: number): number {
   else if (dx < -1e-9) t = Math.min(t, (-h - ox) / dx);
   if (dy > 1e-9) t = Math.min(t, (h - oy) / dy);
   else if (dy < -1e-9) t = Math.min(t, (-h - oy) / dy);
-  for (const b of ARENA.boxes) {
+  for (const b of boxes) {
     t = Math.min(t, rayBox(ox, oy, dx, dy, b.x - b.w / 2, b.y - b.h / 2, b.x + b.w / 2, b.y + b.h / 2));
   }
   return t;
 }
 
 export const ROBOT_DIM = { wheelR: WHEEL_R, track: WHEEL_TRACK, body: BODY_R };
+/** posisi sensor relatif pusat as roda (cm): hidung IR & sonar */
+export const SENSOR_POS = { irNose: BODY_R + 2, irLat: 3.5, sonar: BODY_R - 1 };

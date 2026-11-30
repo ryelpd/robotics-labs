@@ -7,6 +7,27 @@ import { MISSIONS, missionById, type Mission } from './missions';
 import { normalizeMission } from './validate';
 import { CHALLENGES, type Challenge } from './challenges';
 import type { GradeResult } from '../core/grade';
+import { resetRobot, robot } from '../sim/robot';
+import { resetDrive } from '../sim/car';
+
+export type CarWorld = 'track' | 'arena';
+export type CarControl = 'code' | 'manual' | 'serial';
+export interface CarState {
+  on: boolean;
+  /** tata letak panel sebelum masuk Mode Mobil (dipulihkan saat keluar) */
+  prevLayout?: { railMin: boolean; panelMin: boolean };
+  world: CarWorld;
+  control: CarControl;
+  cam: 'chase' | 'top';
+}
+
+/** dunia robot default per misi (sama seperti peta lintasan) */
+function benchWorld(missionId: string) {
+  robot.walls = false;
+  robot.arena = missionId === 'robot-penghindar';
+  robot.track = missionId === 'robot-line-follower';
+  resetRobot();
+}
 
 const SCORE_KEY = 'devio:skor-tantangan';
 function loadScores(): Record<string, number> {
@@ -165,8 +186,13 @@ interface LabState {
   gradeResult: GradeResult | null;
   /** nilai terbaik (%) per tantangan, disimpan di browser */
   bestScores: Record<string, number>;
+  /** Mode Mobil: robot rakitan berjalan di dunia 3D */
+  car: CarState;
 
   enterLab(missionId?: string): void;
+  enterCar(): void;
+  exitCar(): void;
+  setCar(p: Partial<Omit<CarState, 'on'>>): void;
   loadChallenge(id: string): void;
   setGrading(on: boolean): void;
   setGradeResult(r: GradeResult | null): void;
@@ -265,6 +291,7 @@ export const useLab = create<LabState>((set, get) => ({
   grading: false,
   gradeResult: null,
   bestScores: loadScores(),
+  car: { on: false, world: 'track', control: 'code', cam: 'chase' },
   usb: true,
   railMin: false,
   panelMin: false,
@@ -335,6 +362,7 @@ export const useLab = create<LabState>((set, get) => ({
       challengeId: null,
       grading: false,
       gradeResult: null,
+      car: { ...s.car, on: false },
     });
   },
 
@@ -371,6 +399,7 @@ export const useLab = create<LabState>((set, get) => ({
       challengeId: null,
       grading: false,
       gradeResult: null,
+      car: { ...s.car, on: false },
     });
   },
 
@@ -390,6 +419,58 @@ export const useLab = create<LabState>((set, get) => ({
       grading: false,
       screen: 'lab',
     });
+  },
+
+  enterCar() {
+    const s = get();
+    const motors = s.order.filter((id) => s.parts[id]?.type === 'motor').length;
+    if (motors < 2) {
+      s.showToast('warn', 'Mode Mobil butuh dua motor roda yang terpasang di meja.');
+      return;
+    }
+    const world: CarWorld = s.missionId === 'robot-line-follower' || s.order.some((id) => s.parts[id]?.type === 'ir') ? 'track' : 'arena';
+    robot.walls = true;
+    robot.arena = world === 'arena';
+    robot.track = world === 'track';
+    resetRobot();
+    resetDrive();
+    set({
+      car: { on: true, world, control: 'code', cam: 'chase', prevLayout: { railMin: s.railMin, panelMin: s.panelMin } },
+      // layar penuh untuk mengemudi: rak & panel diciutkan (bisa dibuka lagi)
+      railMin: true,
+      panelMin: true,
+      sel: null,
+      pending: null,
+      hover: null,
+      missionsOpen: false,
+    });
+  },
+
+  exitCar() {
+    const s = get();
+    if (!s.car.on) return;
+    resetDrive();
+    benchWorld(s.missionId);
+    const prev = s.car.prevLayout;
+    set({
+      car: { ...s.car, on: false, prevLayout: undefined },
+      frameNonce: s.frameNonce + 1,
+      frameKeys: null,
+      ...(prev ? { railMin: prev.railMin, panelMin: prev.panelMin } : {}),
+    });
+  },
+
+  setCar(p) {
+    const s = get();
+    const next = { ...s.car, ...p };
+    if (p.world && p.world !== s.car.world) {
+      robot.walls = true;
+      robot.arena = p.world === 'arena';
+      robot.track = p.world === 'track';
+      resetRobot();
+    }
+    if (p.control && p.control !== s.car.control) resetDrive();
+    set({ car: next });
   },
 
   setGrading(grading) {

@@ -141,6 +141,8 @@ export function RobotMap() {
   const has = useLab((s) => s.order.filter((id) => s.parts[id]?.type === 'motor').length >= 2);
   const hasSonar = useLab((s) => s.order.some((id) => s.parts[id]?.type === 'ultrasonic'));
   const missionId = useLab((s) => s.missionId);
+  const carOn = useLab((s) => s.car.on);
+  const carWorld = useLab((s) => s.car.world);
   const [arena, setArena] = useState(robot.arena);
   const [track, setTrack] = useState(robot.track);
   const cv = useRef<HTMLCanvasElement>(null);
@@ -155,6 +157,12 @@ export function RobotMap() {
     setTrack(onTrack);
     resetRobot();
   }, [missionId]);
+
+  // Mode Mobil mengatur dunia sendiri; sinkronkan tombol setelah masuk/keluar/ganti dunia
+  useEffect(() => {
+    setArena(robot.arena);
+    setTrack(robot.track);
+  }, [carOn, carWorld]);
 
   useEffect(() => {
     if (!has) return;
@@ -183,7 +191,17 @@ export function RobotMap() {
   return (
     <section className="robomap" aria-label="Lintasan robot">
       <header className="robomap-head">
-        <span className="pane-title">Lintasan robot</span>
+        <span className="pane-title">{carOn ? 'Peta mini' : 'Lintasan robot'}</span>
+        {!carOn && (
+          <button
+            className="chip car-enter"
+            onClick={() => useLab.getState().enterCar()}
+            title="Jadikan robot rakitan sebuah mobil yang berjalan di dunia 3D"
+          >
+            Mobil 3D
+          </button>
+        )}
+        {!carOn && (<>
         <button
           className={`chip ${arena ? 'on' : ''}`}
           onClick={() => {
@@ -210,6 +228,7 @@ export function RobotMap() {
         >
           Lintasan
         </button>
+        </>)}
         <button className="x" onClick={() => resetRobot()} title="Kembalikan robot ke titik awal" aria-label="Reset lintasan">
           <IcRotate size={13} />
         </button>

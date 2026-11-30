@@ -6,6 +6,7 @@ import { Circuit } from './circuit';
 import { compile, Interp } from './interp';
 import { SketchError } from './lexer';
 import { resetRobot, robot, stepRobot } from './robot';
+import { manualRpm, resetDrive } from './car';
 import type { SimSnapshot } from '../core/session';
 import { appendTail } from '../core/buffer';
 
@@ -62,7 +63,7 @@ class Sim {
         const st = useLab.getState();
         const p = st.parts[id];
         if (!p) return EMPTY;
-        if (p.type === 'ultrasonic' && robot.arena && this.motors()) return { ...p.props, distance: robot.dist };
+        if (p.type === 'ultrasonic' && robot.bounded && this.motors()) return { ...p.props, distance: robot.dist };
         if (p.type === 'ir' && robot.track && this.motors()) {
           if (id.includes('kiri')) return { ...p.props, onLine: robot.lineL };
           if (id.includes('kanan')) return { ...p.props, onLine: robot.lineR };
@@ -84,6 +85,11 @@ class Sim {
       if (this.running && ((p.running && !s.running) || (p.usb && !s.usb) || (s.screen !== p.screen && s.screen === 'landing'))) {
         this.halt();
         if (s.running) useLab.getState().setRunning(false);
+      }
+      if (p.car.on && !s.car.on) {
+        // keluar Mode Mobil (tombol keluar / ganti misi): lepaskan setir & pagar lintasan
+        robot.walls = false;
+        resetDrive();
       }
       if (s.wires !== p.wires || s.order !== p.order) this.rebuild();
       if (s.missionId !== p.missionId) {
@@ -374,7 +380,18 @@ class Sim {
 
     // robot virtual
     const ms = this.motors();
-    if (ms) stepRobot(step, live.parts[ms[0]]?.rpm ?? 0, live.parts[ms[1]]?.rpm ?? 0);
+    if (ms) {
+      const car = s.car;
+      if (car.on && car.control === 'manual') {
+        // setir manual mengambil alih motor (seperti remote RC), sketsa tetap berjalan
+        const [l, r] = manualRpm(step);
+        stepRobot(step, l, r);
+      } else {
+        stepRobot(step, live.parts[ms[0]]?.rpm ?? 0, live.parts[ms[1]]?.rpm ?? 0);
+      }
+    } else {
+      resetDrive();
+    }
 
     if (this.outBuf && now - this.lastFlush > 90) {
       this.lastFlush = now;

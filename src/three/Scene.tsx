@@ -13,6 +13,7 @@ import { Esp32UsbCable } from './parts/Esp32';
 import { UsbCable } from './parts/Uno';
 import { matTexture, woodTexture } from './textures';
 import { PendingWire, Wires } from './Wires';
+import { CarCamera, CarModel, CarWorld } from './CarScene';
 
 const FOV = 30;
 const BG_DARK = new THREE.Color('#15192b');
@@ -257,6 +258,7 @@ export function Scene() {
   const order = useLab((s) => s.order);
   const uno = useLab((s) => Object.values(s.parts).find((p) => p.type === 'uno'));
   const esp32 = useLab((s) => Object.values(s.parts).find((p) => p.type === 'esp32'));
+  const carOn = useLab((s) => s.car.on);
   return (
     <Canvas
       shadows="percentage"
@@ -273,16 +275,27 @@ export function Scene() {
       <SimDriver />
       <Env />
       <Lights />
-      <CameraRig />
-      <Desk />
-      {order.map((id) => (
-        <PartView key={id} id={id} />
-      ))}
-      {uno && <UsbCable part={uno} />}
-      {esp32 && <Esp32UsbCable part={esp32} />}
-      <Wires />
-      <PendingWire />
-      <PinTags />
+      {carOn ? (
+        <>
+          {/* Mode Mobil: robot rakitan berjalan di lapangan */}
+          <CarCamera />
+          <CarWorld />
+          <CarModel />
+        </>
+      ) : (
+        <>
+          <CameraRig />
+          <Desk />
+          {order.map((id) => (
+            <PartView key={id} id={id} />
+          ))}
+          {uno && <UsbCable part={uno} />}
+          {esp32 && <Esp32UsbCable part={esp32} />}
+          <Wires />
+          <PendingWire />
+          <PinTags />
+        </>
+      )}
     </Canvas>
   );
 }
