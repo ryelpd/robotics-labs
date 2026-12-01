@@ -3,6 +3,7 @@ import { CATALOG, pinKey, type PartDef, type PartType, type PinDef } from '../la
 import { Board, INPUT_PULLUP, MAX_PINS, OUTPUT, pinName, type IO } from './arduino';
 import { TOUCH_PINS } from './esp32x';
 import { AnalogLab } from './analogLab';
+import { LAB_BEHAVIOR, LAB_TIMED, LabApparatus } from './apparatus';
 
 const TOUCH_GPIO = new Set(Object.values(TOUCH_PINS));
 
@@ -775,6 +776,8 @@ const BEHAVIOR: Partial<Record<PartType, Behavior>> = {
       return out;
     },
   },
+  // alat praktikum fisika (gerbang cahaya, jatuh bebas, bandul, bangku optik) — src/sim/apparatus.ts
+  ...LAB_BEHAVIOR,
 };
 
 export interface Problems {
@@ -786,11 +789,20 @@ export class Circuit implements IO {
   nets: Net[] = [];
   netOf = new Map<string, Net>();
   parts: PartLike[] = [];
-  powered = false;
   /** Lab Listrik: komponen dasar dihitung dengan penghitung rangkaian analog */
   readonly analog = new AnalogLab(this);
   /** peringatan saat berjalan (LED putus, arus pin berlebih, …); dipasang oleh pemilik rangkaian */
   alert: (msg: string, key: string) => void = () => {};
+  /** alat praktikum berwaktu-tepat (keadaan direset setiap daya dinyalakan/dimatikan) */
+  readonly lab = new LabApparatus((id) => this.getProps(id));
+  private _powered = false;
+  get powered(): boolean {
+    return this._powered;
+  }
+  set powered(v: boolean) {
+    if (v !== this._powered) this.lab.reset();
+    this._powered = v;
+  }
   /** sumber tegangan dari panggilan volt() terakhir */
   src: Src = 'none';
   private unoNet: (Net | null)[] = new Array(MAX_PINS).fill(null);
@@ -832,6 +844,7 @@ export class Circuit implements IO {
     for (const id of this.warmT.keys()) if (!ids.has(id)) this.warmT.delete(id);
     for (const id of this.steppers.keys()) if (!ids.has(id)) this.steppers.delete(id);
     this.analog.rebuild(parts);
+    this.lab.prune(ids);
   }
 
   /** hapus keadaan fisika turunan komponen (tinggi air, suhu, gas, massa) → kembali ke nilai props */
@@ -977,9 +990,14 @@ export class Circuit implements IO {
    * Dipanggil setiap kali sketsa menulis pin digital: modul berbasis tepi (74HC595) bereaksi di sini.
    * Semua modul membaca DS lebih dulu, baru menggeser — seperti clock bersama di rangkaian berantai.
    */
-  pinWritten(pin: number) {
+  pinWritten(pin: number, clock?: number) {
     const net = this.unoNet[pin];
     if (!net) return;
+    if (clock !== undefined) this.lab.seen(clock);
+    for (const np of net.pins) {
+      // tabung jatuh bebas: elektromagnet MAG melepas/memasang bola pada jam tulis yang tepat
+      if (np.type === 'freefall' && np.pin.id === 'MAG') this.lab.magnet(np.partId, this.board.level[pin] > 0.5 ? 1 : 0, clock ?? this.lab.stamp());
+    }
     const mods = this.parts.filter((p) => p.type === 'sr595');
     if (!mods.length) return;
     const shifts: [ReturnType<Circuit['srState']>, number][] = [];
@@ -1174,7 +1192,8 @@ export class Circuit implements IO {
   }
 
   // ── IO untuk sketsa ──
-  digitalIn(p: number): number {
+  digitalIn(p: number, clock?: number): number {
+    if (clock !== undefined) this.lab.seen(clock);
     const net = this.unoNet[p];
     const v = net ? this.volt(net, false) : null;
     if (v === null) return 0;
@@ -1219,6 +1238,35 @@ export class Circuit implements IO {
     return 0;
   }
 
+  /** sumber sinyal berwaktu-tepat (gerbang cahaya) yang bertenaga di net pin `p` */
+  private timedSource(p: number): { id: string; type: PartType; pin: string } | null {
+    const net = this.unoNet[p];
+    if (!net || !this.powered || this.board.mode[p] === OUTPUT) return null;
+    for (const np of net.pins) {
+      if (!LAB_TIMED[np.type]?.includes(np.pin.id)) continue;
+      const x = this.ctx.get(np.partId)!;
+      const vcc = x.v('VCC');
+      if (vcc === null || vcc < 3 || !x.ground('GND')) continue;
+      return { id: np.partId, type: np.type, pin: np.pin.id };
+    }
+    return null;
+  }
+
+  /** pulseIn() tepat untuk gerbang cahaya; undefined = bukan sumber berwaktu (pakai pulse() biasa) */
+  pulseAt(p: number, level: number, clock: number, timeout: number): { start: number; width: number } | null | undefined {
+    const src = this.timedSource(p);
+    if (!src) return undefined;
+    return this.lab.pulse(src.id, src.type, src.pin, level, clock, timeout);
+  }
+
+  /** tepi tepat pada (from, to] untuk interupsi; undefined = bukan sumber berwaktu */
+  edges(p: number, from: number, to: number): { t: number; level: number }[] | undefined {
+    const src = this.timedSource(p);
+    if (!src) return undefined;
+    this.lab.seen(to);
+    return this.lab.edges(src.id, src.type, src.pin, from, to);
+  }
+
   dht(p: number): { t: number; h: number } | null {
     const net = this.unoNet[p];
     if (!net || !this.powered) return null;
@@ -1253,6 +1301,7 @@ export class Circuit implements IO {
 
   update(dt: number, out: Record<string, Record<string, any>>) {
     this.noiseT += dt;
+    this.lab.frame(dt, this.powered);
     if (!this.powered && this.sr.size) this.sr.clear();
     this.analog.step(dt, out);
     for (const p of this.parts) {

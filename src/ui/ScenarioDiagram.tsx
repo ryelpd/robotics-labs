@@ -315,6 +315,41 @@ function partGlyph(p: MissionPart) {
           ))}
         </g>
       );
+    case 'photogate':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#14532d" stroke="#1d2350" strokeWidth={1.2} />
+          <path d="M-4 -10h20v20h-20v-6h14v-8h-14z" fill="#1e293b" stroke="#1d2350" strokeWidth={1} />
+          <line x1={0} y1={0} x2={10} y2={0} stroke="#ef4444" strokeWidth={1} strokeDasharray="1.5 1.5" />
+        </g>
+      );
+    case 'freefall':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={3} fill="#334155" stroke="#1d2350" strokeWidth={1.4} />
+          <circle cx={0} cy={0} r={9} fill="#cfe8ff" stroke="#1d2350" strokeWidth={1.2} />
+          <circle cx={0} cy={0} r={3.5} fill="#94a3b8" stroke="#1d2350" strokeWidth={0.8} />
+          <circle cx={22} cy={-18} r={3} fill="#cbd5e1" stroke="#1d2350" strokeWidth={0.8} />
+        </g>
+      );
+    case 'pendulum':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={3} fill="#334155" stroke="#1d2350" strokeWidth={1.4} />
+          <line x1={0} y1={-6} x2={14} y2={-6} stroke="#efe9dc" strokeWidth={1.2} />
+          <circle cx={14} cy={-6} r={5} fill="#d9a441" stroke="#1d2350" strokeWidth={1} />
+          <circle cx={30} cy={-20} r={3} fill="#cbd5e1" stroke="#1d2350" strokeWidth={0.8} />
+        </g>
+      );
+    case 'optbench':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={3} fill="#e2e8f0" stroke="#1d2350" strokeWidth={1.4} />
+          <rect x={-94} y={-4} width={204} height={8} rx={1.5} fill="#94a3b8" stroke="#1d2350" strokeWidth={0.8} />
+          <circle cx={-84} cy={0} r={7} fill="#fde68a" stroke="#1d2350" strokeWidth={1} />
+          <rect x={-48} y={-7} width={9} height={14} rx={1.5} fill="#1e293b" />
+        </g>
+      );
     case 'touchpad':
       return (
         <g>

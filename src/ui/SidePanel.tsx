@@ -14,6 +14,8 @@ import { BlockArea, BlockModeBar } from './BlockMode';
 const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
 // Penganalisis logika dimuat saat tabnya dibuka pertama kali.
 const LogicTab = lazy(() => import('./LogicTab'));
+// Lab Data (rekam, grafik X–Y, regresi, statistik) dimuat saat tabnya dibuka pertama kali.
+const DataTab = lazy(() => import('./DataTab'));
 
 const LEVEL_CLASS: Record<string, string> = { Pemula: 'lv-1', Menengah: 'lv-2', Lanjut: 'lv-3', Bebas: 'lv-0' };
 
@@ -518,6 +520,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'serial', label: 'Serial' },
   { id: 'plotter', label: 'Plotter' },
   { id: 'logic', label: 'Logika' },
+  { id: 'data', label: 'Data' },
 ];
 
 export function SidePanel() {
@@ -566,6 +569,11 @@ export function SidePanel() {
         {tab === 'logic' && (
           <Suspense fallback={<div className="editor-loading">Memuat penganalisis logika…</div>}>
             <LogicTab sim={sim} live={live} />
+          </Suspense>
+        )}
+        {tab === 'data' && (
+          <Suspense fallback={<div className="editor-loading">Memuat Lab Data…</div>}>
+            <DataTab sim={sim} />
           </Suspense>
         )}
       </div>

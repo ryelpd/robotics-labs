@@ -1,10 +1,12 @@
 // Katalog komponen: data murni (ukuran, pin, teks). Satuan: milimeter.
 // Posisi pin = titik "dudukan" konektor kabel jumper, relatif pusat komponen.
+import { CATALOG_FISIKA, LAB_PALETTE, type LabPartType } from './catalog-fisika';
 
 export type PartType =
   | 'uno' | 'esp32' | 'breadboard' | 'led' | 'rgb' | 'buzzer' | 'lcd' | 'seg7'
   | 'oled' | 'neopixel' | 'button' | 'pot' | 'keypad' | 'joystick' | 'ultrasonic' | 'ldr' | 'dht' | 'pir' | 'ir' | 'soil'
   | 'servo' | 'motor' | 'l298n' | 'relay' | 'pump' | 'battery'
+  | LabPartType
   | 'mq2' | 'rain' | 'rfid' | 'hx711' | 'stepper' | 'touchpad' | 'sr595'
   // komponen dasar (Lab Listrik): dihitung penghitung rangkaian analog
   | 'resistor' | 'ledbare' | 'lamp' | 'switch' | 'pushbtn' | 'cellpack' | 'capacitor' | 'diode' | 'ldrbare' | 'multimeter';
@@ -32,7 +34,7 @@ export interface PinDef {
   rail?: Rail;
 }
 
-export type Category = 'dasar' | 'keluaran' | 'masukan' | 'sensor' | 'aktuator' | 'daya' | 'papan';
+export type Category = 'dasar' | 'keluaran' | 'masukan' | 'sensor' | 'aktuator' | 'daya' | 'papan' | 'praktikum';
 
 export interface PartDef {
   type: PartType;
@@ -741,6 +743,8 @@ export const CATALOG: Record<PartType, PartDef> = {
     ]),
     props: {},
   },
+  // alat praktikum fisika (gerbang cahaya, jatuh bebas, bandul, bangku optik) — catalog-fisika.ts
+  ...CATALOG_FISIKA,
 };
 
 export const CATEGORY_LABEL: Record<Category, string> = {
@@ -751,6 +755,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   aktuator: 'Aktuator',
   daya: 'Daya',
   papan: 'Papan Rakit',
+  praktikum: 'Alat Praktikum',
 };
 
 export const PALETTE: { cat: Category; types: PartType[] }[] = [
@@ -760,6 +765,7 @@ export const PALETTE: { cat: Category; types: PartType[] }[] = [
   { cat: 'sensor', types: ['ultrasonic', 'ldr', 'dht', 'pir', 'ir', 'soil', 'mq2', 'rain', 'hx711'] },
   { cat: 'aktuator', types: ['servo', 'motor', 'l298n', 'relay', 'pump', 'stepper'] },
   { cat: 'daya', types: ['battery'] },
+  { cat: 'praktikum', types: LAB_PALETTE },
   { cat: 'papan', types: ['breadboard', 'esp32', 'uno'] },
 ];
 

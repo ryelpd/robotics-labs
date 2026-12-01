@@ -9,6 +9,7 @@ import { live, sim } from '../sim/sim';
 import { BATTERIES, fmtDuration } from '../sim/power';
 import { BAND_COLORS, BAND_NAMES, RESISTOR_VALUES, fmtOhm, resistorBands } from '../sim/analog';
 import { IcClose, IcRotate, IcTrash, PartIcon } from './icons';
+import { LabControls } from './InspectorLab';
 
 /** baca nilai langsung (di luar React) beberapa kali per detik */
 function useLive<T>(get: () => T, ms = 110): T {
@@ -296,7 +297,7 @@ function Controls({ part }: { part: PartInst }) {
     if (part.type === 'servo') return Math.round(l?.angle ?? 90);
     if (part.type === 'motor') return Math.round(l?.rpm ?? 0) + (l?.weak ? 0.5 : 0);
     if (part.type === 'ultrasonic') {
-      if (robot.arena && sim.motors()) return Math.round(robot.dist);
+      if (robot.bounded && sim.motors()) return Math.round(robot.dist);
       // tandon: jarak permukaan air berubah oleh pompa (fisika rangkaian)
       if (part.props.tank) return Math.round(Number(l?.distance ?? part.props.distance));
       return -1;
@@ -883,6 +884,11 @@ function Controls({ part }: { part: PartInst }) {
           <div className="note">Gunakan modul <b>Relay</b> untuk menyalakan pompa air agar aman dari arus berlebih.</div>
         </>
       );
+    case 'photogate':
+    case 'freefall':
+    case 'pendulum':
+    case 'optbench':
+      return <LabControls part={part} />;
     default:
       return null;
   }

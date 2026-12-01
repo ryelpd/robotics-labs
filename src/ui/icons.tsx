@@ -252,6 +252,38 @@ const ICONS: Record<PartType, React.ReactNode> = {
       <circle cx="13" cy="8.5" r="1" />
     </>
   ),
+  photogate: (
+    <>
+      <path d="M7 25V9h5v11h8V9h5v16z" />
+      <path d="M12 14.5h8" strokeDasharray="1.6 1.6" opacity=".7" />
+      <circle cx="9.5" cy="6" r="1.2" />
+    </>
+  ),
+  freefall: (
+    <>
+      <rect x="12" y="4" width="8" height="24" rx="2" />
+      <circle cx="16" cy="15" r="2.4" />
+      <path d="M8 10h3M8 21h3M21 10h3M21 21h3" opacity=".7" />
+      <path d="M10 28h12" />
+    </>
+  ),
+  pendulum: (
+    <>
+      <path d="M6 5h20M16 5l5 15" />
+      <circle cx="21.5" cy="22" r="3.2" />
+      <path d="M16 5v20" strokeDasharray="1.6 2" opacity=".5" />
+      <path d="M11 27h12" opacity=".7" />
+    </>
+  ),
+  optbench: (
+    <>
+      <path d="M3 24h26" />
+      <circle cx="7" cy="14" r="3.4" />
+      <path d="M11.5 11.5l4-2M11.5 16.5l4 2M12 14h4" opacity=".7" />
+      <rect x="21" y="10" width="5" height="8" rx="1" />
+      <path d="M23.5 18v6" />
+    </>
+  ),
   touchpad: (
     <>
       <rect x="5" y="9" width="22" height="16" rx="2" />
