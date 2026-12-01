@@ -3535,6 +3535,25 @@ input[type='range']::-moz-range-thumb {
   align-self: flex-end;
   background: #dff3ff;
 }
+.radio-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.radio-quick button {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1.5px solid var(--ink);
+  background: var(--yellow);
+  font: 600 11px/1.2 var(--font);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.radio-quick button:disabled {
+  opacity: 0.45;
+}
 .radio-pow {
   display: flex;
   align-items: center;

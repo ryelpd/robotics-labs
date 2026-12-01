@@ -306,13 +306,16 @@ function RadioLog({ lines, empty, me }: { lines: RadioLine[]; empty: string; me:
   );
 }
 
-function SendBar({ onSend, placeholder, disabled, quick }: { onSend: (t: string) => void; placeholder: string; disabled: boolean; quick: string[] }) {
+function SendBar({ onSend, placeholder, disabled, quick, sent }: { onSend: (t: string) => void; placeholder: string; disabled: boolean; quick: string[]; sent: RadioLine[] }) {
   const [msg, setMsg] = useState('');
+  // pesan yang baru dikirim tampil lebih dulu sebagai tombol cepat
+  const recent = [...sent].reverse().filter((l) => l.dir === 'out').map((l) => l.text);
+  const chips = [...new Set([...recent, ...quick])].filter(Boolean).slice(0, 5);
   return (
     <>
-      <div className="mqtt-quick">
-        {quick.map((q) => (
-          <span key={q}><button type="button" disabled={disabled} onClick={() => onSend(q)}>{q}</button></span>
+      <div className="radio-quick" role="group" aria-label="Kirim cepat">
+        {chips.map((q) => (
+          <button key={q} type="button" disabled={disabled} onClick={() => onSend(q)}>{q}</button>
         ))}
       </div>
       <form
@@ -348,7 +351,7 @@ function BtApp() {
         </button>
       </div>
       <RadioLog lines={bt.log} me="Ponsel" empty={bt.connected ? 'Belum ada pesan. Kirim teks — sketsa membacanya dengan SerialBT.read().' : 'Ketuk Pasangkan untuk tersambung.'} />
-      <SendBar onSend={(t) => R.btSend(t)} placeholder="ketik perintah, mis. ON" disabled={!bt.connected} quick={['ON', 'OFF', 'STATUS']} />
+      <SendBar onSend={(t) => R.btSend(t)} placeholder="ketik perintah, mis. LAMPU ON" disabled={!bt.connected} quick={['LAMPU ON', 'LAMPU OFF', 'SUHU', 'ON', 'OFF']} sent={bt.log} />
     </div>
   );
 }
@@ -372,7 +375,7 @@ function NowApp() {
         </label>
       </div>
       <RadioLog lines={n.log} me="ESP32 kedua" empty="Belum ada pesan. Papan di meja mengirim dengan esp_now_send(); pesan dari sini memanggil callback penerimanya." />
-      <SendBar onSend={(t) => R.remoteSend(t)} placeholder="pesan ke papan di meja" disabled={!n.remoteOn} quick={['LAMPU', 'ON', 'OFF']} />
+      <SendBar onSend={(t) => R.remoteSend(t)} placeholder="pesan ke papan di meja" disabled={!n.remoteOn} quick={['BUKA', 'LAMPU', 'ON', 'OFF']} sent={n.log} />
     </div>
   );
 }
