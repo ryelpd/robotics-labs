@@ -156,7 +156,7 @@ export class SimulationSession {
     this.circuit = new Circuit(
       this.rt.board,
       (id) => this.world.props(id, this.baseProps(id)),
-      () => ({ light: this.light }),
+      () => ({ light: this.world.envLight(this.light) }),
     );
     this.rt.io = this.circuit;
     this.initTail(config);

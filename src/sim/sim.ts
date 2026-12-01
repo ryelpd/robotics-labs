@@ -73,7 +73,7 @@ class Sim {
     this.circuit = new Circuit(
       this.rt.board,
       (id) => world.props(id, this.baseProps(id)),
-      () => ({ light: useLab.getState().light }),
+      () => ({ light: world.envLight(useLab.getState().light) }),
       (id) => { live.pings[id] = performance.now(); },
     );
     this.rt.io = this.circuit;
