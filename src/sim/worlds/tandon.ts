@@ -88,6 +88,8 @@ export class TandonWorld implements WorldLogic {
     this.wasPump = false;
     this.lowWarned = false;
     this.bind(ctx);
+    // isi tandon kembali ke ketinggian awal (props sensor), bukan sisa simulasi sebelumnya
+    if (this.sonarId) ctx.resetPhysics(this.sonarId);
     this.read(ctx);
     this.lastSlot = this.slot();
     this.applyUse(ctx);

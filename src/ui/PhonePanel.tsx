@@ -4,6 +4,7 @@ import { useLab } from '../lab/store';
 import { topicMatches, type HttpResponse, type NetSim } from '../sim/net';
 import { sim } from '../sim/sim';
 import { sanitizeHtml } from './sanitizeHtml';
+import { REMOTE_MAC, macStr, type RadioLine } from '../sim/radio';
 import { IcClose } from './icons';
 
 const TIMEOUT_MS = 4000;
@@ -17,7 +18,7 @@ function useNetVersion(ms = 250): number {
   useEffect(() => {
     const t = setInterval(() => {
       const n = getNet();
-      const nv = (n?.version ?? 0) + (sim.running ? 1e9 : 0) + (sim.rt.board.wifi.status * 1e7);
+      const nv = (n?.version ?? 0) + sim.rt.radio.version * 1e4 + (sim.running ? 1e9 : 0) + (sim.rt.board.wifi.status * 1e7);
       setV((old) => (old === nv ? old : nv));
     }, ms);
     return () => clearInterval(t);
@@ -286,10 +287,103 @@ function MqttApp() {
   );
 }
 
+function RadioLog({ lines, empty, me }: { lines: RadioLine[]; empty: string; me: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [lines.length]);
+  return (
+    <div className="phone-screen radio-log" ref={box} aria-live="polite">
+      {lines.length === 0 && <div className="phone-empty"><span>{empty}</span></div>}
+      {lines.map((l, i) => (
+        <div key={i} className={`radio-line ${l.dir === 'out' ? 'mine' : 'theirs'}`}>
+          <em>{l.dir === 'out' ? me : 'ESP32'}</em>
+          <span>{l.text || '∅'}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SendBar({ onSend, placeholder, disabled, quick, sent }: { onSend: (t: string) => void; placeholder: string; disabled: boolean; quick: string[]; sent: RadioLine[] }) {
+  const [msg, setMsg] = useState('');
+  // pesan yang baru dikirim tampil lebih dulu sebagai tombol cepat
+  const recent = [...sent].reverse().filter((l) => l.dir === 'out').map((l) => l.text);
+  const chips = [...new Set([...recent, ...quick])].filter(Boolean).slice(0, 5);
+  return (
+    <>
+      <div className="radio-quick" role="group" aria-label="Kirim cepat">
+        {chips.map((q) => (
+          <button key={q} type="button" disabled={disabled} onClick={() => onSend(q)}>{q}</button>
+        ))}
+      </div>
+      <form
+        className="mqtt-send"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!msg.trim()) return;
+          onSend(msg);
+          setMsg('');
+        }}
+      >
+        <input value={msg} onChange={(e) => setMsg(e.target.value)} placeholder={placeholder} aria-label="Pesan" disabled={disabled} />
+        <button type="submit" className="btn" disabled={disabled}>Kirim</button>
+      </form>
+    </>
+  );
+}
+
+/** terminal Bluetooth Serial: pasangkan dengan ESP32 lalu kirim/terima baris teks */
+function BtApp() {
+  useNetVersion();
+  const R = sim.rt.radio;
+  const bt = R.bt;
+  if (!sim.running || !bt.begun) {
+    return <div className="phone-app"><div className="phone-empty"><span>Tidak ada perangkat. Sketsa perlu <code>SerialBT.begin("nama")</code> dari <code>BluetoothSerial.h</code>.</span></div></div>;
+  }
+  return (
+    <div className="phone-app">
+      <div className={`mqtt-head ${bt.connected ? 'on' : ''}`}>
+        <b>{bt.connected ? `Tersambung ke ${bt.name}` : `Perangkat ditemukan: ${bt.name}`}</b>
+        <button type="button" className="mqtt-toggle" onClick={() => (bt.connected ? R.btDisconnect() : R.btConnect())}>
+          {bt.connected ? 'Putuskan' : 'Pasangkan'}
+        </button>
+      </div>
+      <RadioLog lines={bt.log} me="Ponsel" empty={bt.connected ? 'Belum ada pesan. Kirim teks — sketsa membacanya dengan SerialBT.read().' : 'Ketuk Pasangkan untuk tersambung.'} />
+      <SendBar onSend={(t) => R.btSend(t)} placeholder="ketik perintah, mis. LAMPU ON" disabled={!bt.connected} quick={['LAMPU ON', 'LAMPU OFF', 'SUHU', 'ON', 'OFF']} sent={bt.log} />
+    </div>
+  );
+}
+
+/** ESP32 kedua (virtual) yang berbicara ESP-NOW dengan papan di meja */
+function NowApp() {
+  useNetVersion();
+  const R = sim.rt.radio;
+  const n = R.now;
+  if (!sim.running || !n.inited) {
+    return <div className="phone-app"><div className="phone-empty"><span>ESP-NOW belum aktif. Sketsa perlu <code>WiFi.mode(WIFI_STA)</code> lalu <code>esp_now_init()</code>.</span></div></div>;
+  }
+  return (
+    <div className="phone-app">
+      <div className={`mqtt-head ${n.remoteOn ? 'on' : ''}`}>
+        <b>ESP32 kedua · {macStr(REMOTE_MAC)}</b>
+        <span>Papan di meja: {macStr([0x24, 0x6f, 0x28, 0xab, 0xcd, 0xef])} · {n.peers.length} peer · {n.sent} terkirim</span>
+        <label className="radio-pow">
+          <input type="checkbox" checked={n.remoteOn} onChange={(e) => R.setRemoteOn(e.target.checked)} />
+          <span>ESP32 kedua menyala</span>
+        </label>
+      </div>
+      <RadioLog lines={n.log} me="ESP32 kedua" empty="Belum ada pesan. Papan di meja mengirim dengan esp_now_send(); pesan dari sini memanggil callback penerimanya." />
+      <SendBar onSend={(t) => R.remoteSend(t)} placeholder="pesan ke papan di meja" disabled={!n.remoteOn} quick={['BUKA', 'LAMPU', 'ON', 'OFF']} sent={n.log} />
+    </div>
+  );
+}
+
 export function PhonePanel() {
   const open = useLab((s) => s.phoneOpen);
   const hasEsp = useLab((s) => s.order.some((id) => s.parts[id]?.type === 'esp32'));
-  const [app, setApp] = useState<'web' | 'mqtt'>('web');
+  const [app, setApp] = useState<'web' | 'mqtt' | 'bt' | 'now'>('web');
   useNetVersion(500);
   if (!open || !hasEsp) return null;
   const wifi = sim.rt.board.wifi;
@@ -305,8 +399,10 @@ export function PhonePanel() {
       <nav className="phone-tabs" role="tablist">
         <button role="tab" aria-selected={app === 'web'} className={app === 'web' ? 'on' : ''} onClick={() => setApp('web')}>Browser</button>
         <button role="tab" aria-selected={app === 'mqtt'} className={app === 'mqtt' ? 'on' : ''} onClick={() => setApp('mqtt')}>MQTT</button>
+        <button role="tab" aria-selected={app === 'bt'} className={app === 'bt' ? 'on' : ''} onClick={() => setApp('bt')}>Bluetooth</button>
+        <button role="tab" aria-selected={app === 'now'} className={app === 'now' ? 'on' : ''} onClick={() => setApp('now')}>ESP-NOW</button>
       </nav>
-      {app === 'web' ? <BrowserApp /> : <MqttApp />}
+      {app === 'web' ? <BrowserApp /> : app === 'mqtt' ? <MqttApp /> : app === 'bt' ? <BtApp /> : <NowApp />}
     </section>
   );
 }

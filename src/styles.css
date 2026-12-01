@@ -1220,6 +1220,140 @@ input[type='range']::-moz-range-thumb {
   background: var(--blue);
 }
 
+/* pencatat daya di inspektor papan */
+.powmon {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--paper-2);
+  border: 1.5px solid var(--ink);
+  font-size: 11.5px;
+  color: var(--ink);
+}
+.pow-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.pow-now {
+  font: 700 12px/1 var(--mono);
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: #fff;
+  border: 1px solid var(--ink);
+}
+.pow-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  font: 500 10.5px/1.35 var(--mono);
+  color: var(--ink-soft);
+}
+.pow-grid b {
+  color: var(--ink);
+  text-align: right;
+}
+.pow-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font: 500 10px/1.3 var(--mono);
+  color: var(--ink-soft);
+}
+.pow-parts span {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: #fff;
+  border: 1px solid var(--line-2);
+}
+.pow-parts b {
+  color: var(--ink);
+}
+.pow-bat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pow-bat select {
+  font: inherit;
+  padding: 2px 4px;
+  border-radius: 5px;
+  border: 1.5px solid var(--ink);
+  background: #fff;
+}
+
+/* deep sleep & flash NVS di inspektor ESP32 */
+.sleepmon {
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper-2);
+  font-size: 11.5px;
+  color: var(--ink);
+}
+.sleepmon.on {
+  background: #1f2547;
+  color: #e6e9ff;
+}
+.nvsmon {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--paper-2);
+  border: 1.5px solid var(--ink);
+}
+.nvs-head {
+  all: unset;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--ink);
+}
+.nvs-head b {
+  font: 700 10px/1.6 var(--mono);
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #fff;
+  border: 1px solid var(--ink);
+  color: var(--ink-2);
+}
+.nvs-head:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.nvs-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 150px;
+  overflow: auto;
+}
+.nvs-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font: 500 10.5px/1.35 var(--mono);
+  color: var(--ink-soft);
+}
+.nvs-row b {
+  color: var(--ink);
+}
+.nvs-row code {
+  color: var(--ink);
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 55%;
+}
+
 /* status WiFi di inspektor ESP32 */
 .wifimon {
   display: flex;
@@ -3373,6 +3507,58 @@ input[type='range']::-moz-range-thumb {
 }
 .app.panel-min .phone {
   right: calc(var(--gap) * 2 + 56px);
+}
+.radio-log {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.radio-line {
+  max-width: 85%;
+  padding: 5px 8px;
+  border-radius: 10px;
+  border: 1.5px solid var(--ink);
+  font-size: 12px;
+  word-break: break-word;
+}
+.radio-line em {
+  display: block;
+  font: 600 9.5px/1.2 var(--mono);
+  font-style: normal;
+  opacity: 0.65;
+}
+.radio-line.theirs {
+  align-self: flex-start;
+  background: #fff;
+}
+.radio-line.mine {
+  align-self: flex-end;
+  background: #dff3ff;
+}
+.radio-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.radio-quick button {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1.5px solid var(--ink);
+  background: var(--yellow);
+  font: 600 11px/1.2 var(--font);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.radio-quick button:disabled {
+  opacity: 0.45;
+}
+.radio-pow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
 }
 .phone-bar {
   display: flex;

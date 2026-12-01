@@ -60,6 +60,8 @@ export interface Method {
   argc?: [number, number];
   /** data anggota (dibaca tanpa kurung, mis. `kartu.uid.size`) */
   field?: boolean;
+  /** data anggota yang boleh diisi: `peer.channel = 0;` */
+  set?: (self: any, v: any, it: Interp) => void;
   /** kelas objek hasil (ret 'obj') */
   cls?: string;
   /** tipe elemen & dimensi larik hasil (ret 'arr') */
@@ -68,6 +70,8 @@ export interface Method {
 }
 export interface ClassDef {
   header: string;
+  /** boleh dipakai sebagai tipe tanpa #include (mis. struct tm dari time.h bawaan) */
+  builtinType?: boolean;
   make: (a: any[], it: Interp) => any;
   methods: Record<string, Method>;
   /** objek nilai/referensi: boleh diisi dengan '=' (JsonArray arr = ..., DeserializationError err = ...) */
@@ -87,6 +91,35 @@ export interface Host {
   idHints?: Record<string, string>;
   /** operasi nilai JSON (ArduinoJson) */
   variant?: VariantOps;
+  /** interupsi: periksa tepi pin & jalankan ISR (dipanggil tiap kali interpreter berhenti sejenak) */
+  irq?: (it: Interp) => Generator<void, void, void>;
+  /** ESP32 deep sleep: jalankan masa tidur sampai bangun (dipanggil setelah DeepSleepSignal) */
+  deepSleep?: (it: Interp) => Generator<void, void, void>;
+}
+
+/** dilempar esp_deep_sleep_start(): papan tidur lalu menjalankan ulang sketsa dari awal */
+export class DeepSleepSignal {
+  readonly deepSleep = true;
+}
+
+/** dilempar vTaskDelete(NULL): tugas FreeRTOS yang sedang berjalan berhenti */
+export class TaskExit {
+  readonly taskExit = true;
+}
+
+/** tugas FreeRTOS (loop() juga berjalan sebagai tugas "loopTask") */
+export interface Task {
+  id: number;
+  name: string;
+  gen: Generator<void, any, void>;
+  core: number;
+  done: boolean;
+  suspended: boolean;
+  frame: any[];
+  depth: number;
+  ret: any;
+  line: number;
+  clock: number;
 }
 
 export interface FuncInfo {
@@ -105,6 +138,38 @@ export interface Program {
   includes: string[];
   /** peringatan saat kompilasi (dikirim lewat host.warn ketika sketsa mulai berjalan) */
   warnings: string[];
+  /** slot global RTC_DATA_ATTR (bertahan saat bangun dari deep sleep) */
+  rtc?: number[];
+  /** nama variabel per slot (panel variabel debugger) */
+  vars?: DebugInfo;
+}
+
+/** keterangan satu variabel untuk debugger: slot, tipe, dan rentang baris cakupannya */
+export interface VarMeta {
+  name: string;
+  slot: number;
+  st: string;
+  cls?: string;
+  dims: number;
+  /** larik char (char buf[N]) */
+  carr?: boolean;
+  isConst?: boolean;
+  /** variabel static lokal: nama fungsinya */
+  fn?: string;
+  /** baris deklarasi … baris '}' penutup cakupan */
+  from: number;
+  to: number;
+}
+export interface DebugInfo {
+  globals: VarMeta[];
+  funcs: { name: string; from: number; to: number; locals: VarMeta[] }[];
+}
+
+/** penghubung debugger: null di Interp.dbg = tidak aktif (tanpa biaya) */
+export interface DebugHook {
+  paused: boolean;
+  /** dipanggil di awal tiap pernyataan saat mode debug; true = berhenti di sini (paused sudah diset) */
+  at(s: Node, it: Interp): boolean;
 }
 
 const ST_RT: Record<string, RT> = {
@@ -292,6 +357,24 @@ interface VarInfo {
 
 const isNum = (t: RT) => t === 'int' || t === 'float' || t === 'char' || t === 'bool';
 
+/** baris terakhir sebuah pernyataan (perkiraan untuk badan tanpa kurung kurawal) */
+function lastLine(s: Node): number {
+  switch (s.k) {
+    case 'block':
+    case 'switch':
+      return s.end ?? s.line;
+    case 'if':
+      return lastLine(s.b ?? s.a);
+    case 'while':
+    case 'for':
+      return lastLine(s.body);
+    case 'do':
+      return lastLine(s.body) + 1;
+    default:
+      return s.line;
+  }
+}
+
 class Resolver {
   scopes: Map<string, VarInfo>[] = [new Map()];
   funcs = new Map<string, FuncInfo>();
@@ -302,6 +385,12 @@ class Resolver {
   switches = 0;
   staticInits: Node[] = [];
   warnings: string[] = [];
+  rtcSlots: number[] = [];
+  /** baris akhir tiap cakupan (sejajar dengan scopes) — untuk panel variabel debugger */
+  scopeEnds: number[] = [Infinity];
+  dbgGlobals: VarMeta[] = [];
+  dbgLocals: VarMeta[] = [];
+  dbgFuncs: DebugInfo['funcs'] = [];
   /** ESP32: int 32-bit */
   wide: boolean;
 
@@ -406,6 +495,8 @@ class Resolver {
       nGlobals: this.nGlobals,
       includes: ast.includes,
       warnings: this.warnings,
+      rtc: this.rtcSlots,
+      vars: { globals: this.dbgGlobals, funcs: this.dbgFuncs },
     };
   }
 
@@ -415,14 +506,21 @@ class Resolver {
     this.nLocals = 0;
     const scope = new Map<string, VarInfo>();
     this.scopes.push(scope);
+    const end: number = f.body.end ?? f.line;
+    this.scopeEnds.push(end);
+    this.dbgLocals = [];
     for (const p of f.params) {
+      const idx = this.nLocals++;
       scope.set(p.name, {
-        g: false, idx: this.nLocals++, st: p.type.base, cls: p.type.cls, dims: p.dims, isConst: p.type.isConst,
+        g: false, idx, st: p.type.base, cls: p.type.cls, dims: p.dims, isConst: p.type.isConst,
       });
+      this.dbgLocals.push({ name: p.name, slot: idx, st: p.type.base, cls: p.type.cls, dims: p.dims, from: f.line, to: end });
     }
     for (const s of f.body.body) this.rs(s);
     f.body.bl = f.body.body.some((s: Node) => s.bl);
     this.scopes.pop();
+    this.scopeEnds.pop();
+    this.dbgFuncs.push({ name: f.name, from: f.line, to: end, locals: this.dbgLocals });
     info.nslots = this.nLocals;
     this.inFunc = null;
   }
@@ -446,6 +544,8 @@ class Resolver {
 
   declare(d: Node, isStatic: boolean) {
     const st: string = d.type.base;
+    // esp_now_peer_info_t peer = {};  → objek kosong biasa
+    if (st === 'obj' && d.init && d.init.k === 'initlist' && !d.init.items.length && !d.dims.length) d.init = undefined;
     if (st === 'obj' && d.init && d.init.k === 'call' && d.init.name === d.type.cls) {
       d.ctor = d.init.args;
       d.init = undefined;
@@ -478,10 +578,21 @@ class Resolver {
       if (d.ctor.length === 1) d.init = d.ctor[0];
       d.ctor = undefined;
     }
+    if (d.type.rtc) {
+      if (!g) this.err(`RTC_DATA_ATTR hanya untuk variabel global ('${d.name}')`, d.line);
+      if (this.host.kind !== 'esp32') this.err('RTC_DATA_ATTR hanya ada di ESP32 (memori RTC yang bertahan saat deep sleep)', d.line);
+    }
     const info: VarInfo = {
       g, idx: g ? this.nGlobals++ : this.nLocals++, st, cls: d.type.cls, dims: d.dims.length, isConst: d.type.isConst, carr: !!d.carr,
     };
     scope.set(d.name, info);
+    const meta: VarMeta = {
+      name: d.name, slot: info.idx, st, cls: d.type.cls, dims: info.dims, carr: info.carr, isConst: info.isConst,
+      from: d.line, to: this.scopeEnds[this.scopeEnds.length - 1],
+    };
+    if (g && this.inFunc) meta.fn = this.inFunc.name;
+    (g ? this.dbgGlobals : this.dbgLocals).push(meta);
+    if (d.type.rtc) this.rtcSlots.push(info.idx);
     d.g = g;
     d.idx = info.idx;
     d.st = st;
@@ -514,8 +625,10 @@ class Resolver {
     switch (s.k) {
       case 'block':
         this.scopes.push(new Map());
+        this.scopeEnds.push(s.end ?? s.line);
         for (const x of s.body) this.rs(x);
         this.scopes.pop();
+        this.scopeEnds.pop();
         s.bl = s.body.some((x: Node) => x.bl);
         break;
       case 'decl':
@@ -546,6 +659,7 @@ class Resolver {
         break;
       case 'for':
         this.scopes.push(new Map());
+        this.scopeEnds.push(lastLine(s));
         if (s.init) this.rs(s.init);
         if (s.c) this.rx(s.c);
         if (s.step) this.rx(s.step);
@@ -553,12 +667,14 @@ class Resolver {
         this.rs(s.body);
         this.loops--;
         this.scopes.pop();
+        this.scopeEnds.pop();
         s.bl = true;
         break;
       case 'switch': {
         this.rx(s.e);
         let bl = s.e.bl;
         this.scopes.push(new Map());
+        this.scopeEnds.push(s.end ?? s.line);
         this.switches++;
         for (const c of s.cases) {
           if (c.test) this.rx(c.test);
@@ -566,6 +682,7 @@ class Resolver {
         }
         this.switches--;
         this.scopes.pop();
+        this.scopeEnds.pop();
         s.bl = bl;
         break;
       }
@@ -647,6 +764,10 @@ class Resolver {
       if (t.isConst) this.err(`'${t.name}' dideklarasikan const, nilainya tidak bisa diubah`, line);
       if (t.ty === 'arr') this.err(`Array '${t.name}' harus diisi per elemen, contoh ${t.name}[0] = ...`, line);
       if (t.ty === 'obj' && !this.host.classes[t.cls]?.assign) this.err(`Objek '${t.name}' tidak bisa diisi dengan '='`, line);
+      return;
+    }
+    if (t.k === 'method' && t.field) {
+      if (!t.m?.set) this.err(`'.${t.name}' hanya bisa dibaca, tidak bisa diisi`, line);
       return;
     }
     if (t.k === 'index') {
@@ -764,6 +885,14 @@ class Resolver {
         }
         if (this.isJson(n.v) && n.t.ty !== 'obj') n.v = this.jconv(n.v, n.t.st ?? 'dyn');
         this.checkLvalue(n.t, n.line);
+        if (n.t.k === 'method') {
+          if (n.op !== '=') this.err(`Operator '${n.op}' belum didukung untuk data objek — tulis ${n.t.name} = ...`, n.line);
+          if (n.v.ty === 'void' || n.v.ty === 'obj' || n.v.ty === 'arr') this.err(`'.${n.t.name}' tidak bisa diisi dengan nilai ini`, n.line);
+          n.fset = true;
+          n.ty = n.t.ty;
+          n.bl = n.t.obj.bl || n.v.bl;
+          break;
+        }
         if (n.t.ty === 'obj') {
           if (n.op !== '=' || n.v.ty !== 'obj' || (this.isJson(n.t) !== this.isJson(n.v)) || (!this.isJson(n.t) && n.v.cls !== n.t.cls)) {
             this.err(`'${n.t.name}' bertipe ${n.t.cls}, tidak bisa diisi dengan nilai ini`, n.line);
@@ -952,6 +1081,17 @@ class Resolver {
         break;
       case 'cast':
         this.rx(n.e);
+        if (n.type.ptr) {
+          // (uint8_t *) data, (const char*) teks: cast pointer tidak mengubah nilai
+          n.pcast = true;
+          n.ty = n.e.ty;
+          n.st = n.e.st;
+          n.dims = n.e.dims;
+          n.cls = n.e.cls;
+          n.ct = n.e.ct;
+          n.bl = n.e.bl;
+          break;
+        }
         if (this.isJson(n.e)) n.e = this.jconv(n.e, n.type.base === 'obj' ? 'dyn' : n.type.base);
         n.st = n.type.base;
         n.from = n.e.ty;
@@ -993,7 +1133,7 @@ class Resolver {
 
 export function compile(src: string, host: Host): Program {
   const classes: Record<string, string> = {};
-  for (const [name, c] of Object.entries(host.classes)) if (c.header) classes[name] = c.header;
+  for (const [name, c] of Object.entries(host.classes)) if (c.header || c.builtinType) classes[name] = c.header;
   const ast = parse(src, classes, host.kind);
   return new Resolver(host).run(ast);
 }
@@ -1014,8 +1154,14 @@ export class Interp {
   frame: any[] = [];
   ret: any = 0;
   depth = 0;
+  /** jam saat boot terakhir (deep sleep mengulang millis() dari 0) */
+  bootClock = 0;
   /** ESP32: int 32-bit; Uno: int 16-bit */
   wide: boolean;
+  /** debugger aktif (null = mode biasa, tanpa pemeriksaan per pernyataan) */
+  dbg: DebugHook | null = null;
+  /** kedalaman interupsi/callback asinkron yang sedang berjalan (0 = kode biasa) */
+  irqLevel = 0;
 
   constructor(public prog: Program, public host: Host) {
     this.globals = new Array(prog.nGlobals).fill(0);
@@ -1038,17 +1184,183 @@ export class Interp {
 
   *main(): G<void> {
     for (const w of this.prog.warnings ?? []) this.host.warn(w, 'compile:' + w);
-    for (const s of this.prog.inits) {
-      if (s.bl) yield* this.execG(s);
-      else this.execS(s);
+    let kept: any[] | null = null;
+    for (;;) {
+      for (const s of this.prog.inits) {
+        if (s.bl) yield* this.execG(s);
+        else this.execS(s);
+      }
+      // bangun dari deep sleep: variabel RTC_DATA_ATTR tidak diinisialisasi ulang
+      if (kept) (this.prog.rtc ?? []).forEach((slot, i) => { this.globals[slot] = kept![i]; });
+      try {
+        yield* this.schedule();
+        return;
+      } catch (e) {
+        if (!(e instanceof DeepSleepSignal) || !this.host.deepSleep) throw e;
+        kept = (this.prog.rtc ?? []).map((slot) => this.globals[slot]);
+        this.tasks = [];
+        this.frame = [];
+        this.depth = 0;
+        this.ret = 0;
+        yield* this.host.deepSleep(this);
+        this.globals.fill(0);
+        this.bootClock = this.clock;
+        // bangun seketika (mis. tombol ext0 sudah aktif): tetap beri jeda agar tidak berputar tanpa henti
+        if (this.clock >= this.deadline || --this.budget < 0) yield;
+      }
     }
-    const setup = this.prog.funcs.get('setup')!;
+  }
+
+  // ----- tugas FreeRTOS -----
+  /** tugas lain selain loopTask */
+  tasks: Task[] = [];
+  /** tugas yang sedang berjalan */
+  cur: Task | null = null;
+  private loaded = false;
+  private nextTaskId = 1;
+
+  /** banyak tugas aktif: delay() menyerahkan CPU ke tugas lain */
+  get multitask(): boolean {
+    return this.tasks.length > 0;
+  }
+
+  private *loopTask(): G<void> {
+    yield* this.callG(this.prog.funcs.get('setup')!, []);
     const loop = this.prog.funcs.get('loop')!;
-    yield* this.callG(setup, []);
     for (;;) {
       yield* this.callG(loop, []);
       this.clock += LOOP_US;
-      if (this.clock >= this.deadline || --this.budget < 0) yield;
+      if (this.clock >= this.deadline || --this.budget < 0) yield* this.tick();
+    }
+  }
+
+  private save(t: Task) {
+    t.frame = this.frame;
+    t.depth = this.depth;
+    t.ret = this.ret;
+    t.line = this.line;
+    t.clock = this.clock;
+  }
+
+  private load(t: Task) {
+    this.frame = t.frame;
+    this.depth = t.depth;
+    this.ret = t.ret;
+    this.line = t.line;
+    this.clock = t.clock;
+  }
+
+  /** buat tugas baru; berjalan mulai jam saat ini */
+  spawnTask(f: FuncInfo, name: string, param: any, core: number): number {
+    const id = this.nextTaskId++;
+    const t: Task = { id, name, gen: null as any, core, done: false, suspended: false, frame: [], depth: 0, ret: 0, line: f.line, clock: this.clock };
+    const self = this;
+    t.gen = (function* () {
+      try {
+        yield* self.callG(f, [param]);
+        self.host.warn(`Tugas "${name}" selesai tanpa vTaskDelete(NULL) — di ESP32 asli ini membuat papan crash. Akhiri tugas dengan for (;;) { … } atau vTaskDelete(NULL).`, 'task-return:' + name);
+      } catch (e) {
+        if (!(e instanceof TaskExit)) throw e;
+      }
+    })();
+    this.tasks.push(t);
+    return id;
+  }
+
+  /** hentikan tugas lain (vTaskDelete(handle)) */
+  killTask(id: number): boolean {
+    const t = this.tasks.find((x) => x.id === id && !x.done);
+    if (!t) return false;
+    if (t === this.cur) throw new TaskExit();
+    t.done = true;
+    t.gen.return(undefined);
+    return true;
+  }
+
+  suspendTask(id: number, on: boolean): boolean {
+    const t = id === 0 ? this.cur : this.tasks.find((x) => x.id === id) ?? null;
+    if (!t) return false;
+    t.suspended = on;
+    return true;
+  }
+
+  /** penjadwal: tugas dengan jam paling awal berjalan lebih dulu (seakan semua berjalan bersamaan) */
+  private *schedule(): G<void> {
+    const main: Task = { id: 0, name: 'loopTask', gen: this.loopTask(), core: 1, done: false, suspended: false, frame: this.frame, depth: this.depth, ret: this.ret, line: this.line, clock: this.clock };
+    this.tasks = [];
+    this.cur = main;
+    this.loaded = true;
+    for (;;) {
+      if (!this.tasks.length) {
+        // jalur cepat tanpa tugas tambahan
+        if (this.cur !== main) { this.load(main); this.cur = main; this.loaded = true; }
+        if (main.done) return;
+        let r: IteratorResult<void, any>;
+        try {
+          r = main.gen.next();
+        } catch (e) {
+          if (!(e instanceof TaskExit)) throw e;
+          main.done = true;
+          return;
+        }
+        if (r.done) return;
+        if (!this.tasks.length) yield;
+        continue;
+      }
+      this.tasks = this.tasks.filter((t) => !t.done);
+      const all = main.done ? this.tasks : [main, ...this.tasks];
+      if (!all.length) return;
+      // jam tiap tugas: tugas aktif membawa jamnya di this.clock
+      let pick: Task | null = null;
+      let pc = Infinity;
+      for (const t of all) {
+        if (t.suspended) continue;
+        const c = t === this.cur && this.loaded ? this.clock : t.clock;
+        if (c < pc) { pc = c; pick = t; }
+      }
+      if (!pick) {
+        // semua tugas ditangguhkan: jam tetap berjalan
+        if (this.loaded && this.cur) this.save(this.cur);
+        this.loaded = false;
+        this.clock = Math.max(this.clock, this.deadline);
+        yield;
+        continue;
+      }
+      if (pc >= this.deadline || this.budget < 0) {
+        if (this.loaded && this.cur) this.save(this.cur);
+        this.loaded = false;
+        this.clock = pc;
+        yield;
+        if (this.host.irq) {
+          // interupsi di batas frame berjalan atas nama tugas paling awal
+          this.load(pick);
+          this.cur = pick;
+          this.loaded = true;
+          yield* this.runIrq(this.host.irq);
+        }
+        continue;
+      }
+      if (this.cur !== pick || !this.loaded) {
+        if (this.loaded && this.cur) this.save(this.cur);
+        this.load(pick);
+        this.cur = pick;
+        this.loaded = true;
+      }
+      let r: IteratorResult<void, any>;
+      try {
+        r = pick.gen.next();
+      } catch (e) {
+        if (!(e instanceof TaskExit)) throw e;
+        r = { done: true, value: undefined };
+      }
+      if (r.done) {
+        pick.done = true;
+        this.save(pick);
+        this.loaded = false;
+        this.clock = pick.clock;
+      }
+      // debugger berhenti di tugas ini: seluruh papan ikut berhenti (jangan jalankan tugas lain)
+      if (this.dbg !== null && this.dbg.paused) yield;
     }
   }
 
@@ -1118,6 +1430,7 @@ export class Interp {
   }
 
   cast(n: Node, v: any): any {
+    if (n.pcast) return v;
     if (n.st === 'String') return Array.isArray(v) ? bytesToStr(v) : toStr(v, n.from);
     if (n.from === 'str') return coerce(n.st, parseFloat(v) || 0, this.wide);
     return coerce(n.st, v, this.wide);
@@ -1168,6 +1481,23 @@ export class Interp {
     if (target.cz) this.setVar(target, this.fitCarr(v, (cur as string).length));
     else this.setVar(target, this.capStr(v));
     return true;
+  }
+
+  /** titik jeda: serahkan ke frame berikutnya, lalu layani interupsi yang tertunda */
+  *tick(): G<void> {
+    yield;
+    const h = this.host.irq;
+    if (h) yield* this.runIrq(h);
+  }
+
+  /** jalankan pemeriksa interupsi host; irqLevel menandai kode ISR untuk debugger */
+  private *runIrq(h: (it: Interp) => Generator<void, void, void>): G<void> {
+    this.irqLevel++;
+    try {
+      yield* h(this);
+    } finally {
+      this.irqLevel--;
+    }
   }
 
   /** jalankan generator pustaka sampai selesai (jalur sinkron; titik jeda diabaikan) */
@@ -1307,6 +1637,12 @@ export class Interp {
       case 'un':
         return this.unop(n, this.ev(n.e));
       case 'assign': {
+        if (n.fset) {
+          const self = this.ev(n.t.obj);
+          const v = this.ev(n.v);
+          n.t.m.set(self, v, this);
+          return v;
+        }
         if (n.t.k === 'id') return this.store(n, null, 0, this.ev(n.v));
         const arr = this.ev(n.t.obj);
         const idx = this.ev(n.t.idx);
@@ -1364,7 +1700,7 @@ export class Interp {
           return r;
         }
         const r = n.b.gen ? yield* n.b.fn(args, this, n) : n.b.fn(args, this, n);
-        if (this.clock >= this.deadline) yield;
+        if (this.clock >= this.deadline) yield* this.tick();
         return r;
       }
       case 'method': {
@@ -1373,7 +1709,7 @@ export class Interp {
         const args = new Array(a.length);
         for (let i = 0; i < a.length; i++) args[i] = a[i].bl ? yield* this.evg(a[i]) : this.ev(a[i]);
         const r = n.m.gen ? yield* n.m.fn(self, args, this, n) : this.callMethod(n, self, args);
-        if (this.clock >= this.deadline) yield;
+        if (this.clock >= this.deadline) yield* this.tick();
         return r;
       }
       case 'jconv':
@@ -1403,6 +1739,12 @@ export class Interp {
       case 'un':
         return this.unop(n, yield* this.evg(n.e));
       case 'assign': {
+        if (n.fset) {
+          const self = n.t.obj.bl ? yield* this.evg(n.t.obj) : this.ev(n.t.obj);
+          const v = n.v.bl ? yield* this.evg(n.v) : this.ev(n.v);
+          n.t.m.set(self, v, this);
+          return v;
+        }
         if (n.t.k === 'id') return this.store(n, null, 0, yield* this.evg(n.v));
         const arr = n.t.obj.bl ? yield* this.evg(n.t.obj) : this.ev(n.t.obj);
         const idx = n.t.idx.bl ? yield* this.evg(n.t.idx) : this.ev(n.t.idx);
@@ -1598,6 +1940,10 @@ export class Interp {
   }
 
   *execG(s: Node): G<number> {
+    if (this.dbg !== null && this.dbg.at(s, this)) {
+      // titik henti/langkah: jam simulasi membeku sampai debugger melanjutkan
+      while (this.dbg !== null && this.dbg.paused) yield;
+    }
     if (!s.bl) return this.execS(s);
     this.line = s.line;
     this.clock += STMT_US;
@@ -1631,7 +1977,7 @@ export class Interp {
           if (r === 1) return 0;
           if (r === 3) return 3;
           this.clock += LOOP_US;
-          if (this.clock >= this.deadline || --this.budget < 0) yield;
+          if (this.clock >= this.deadline || --this.budget < 0) yield* this.tick();
         }
       case 'do':
         for (;;) {
@@ -1641,7 +1987,7 @@ export class Interp {
           const c = s.c.bl ? yield* this.evg(s.c) : this.ev(s.c);
           if (!truthy(c)) return 0;
           this.clock += LOOP_US;
-          if (this.clock >= this.deadline || --this.budget < 0) yield;
+          if (this.clock >= this.deadline || --this.budget < 0) yield* this.tick();
         }
       case 'for': {
         if (s.init) {
@@ -1661,7 +2007,7 @@ export class Interp {
             else this.ev(s.step);
           }
           this.clock += LOOP_US;
-          if (this.clock >= this.deadline || --this.budget < 0) yield;
+          if (this.clock >= this.deadline || --this.budget < 0) yield* this.tick();
         }
       }
       case 'switch': {
@@ -1680,6 +2026,11 @@ export class Interp {
       case 'return':
         this.ret = s.e ? yield* this.evg(s.e) : 0;
         return 3;
+      // hanya lewat jalur ini saat mode debug (break/continue biasanya bl = false)
+      case 'break':
+        return 1;
+      case 'continue':
+        return 2;
     }
     return this.execS(s);
   }
@@ -1710,7 +2061,7 @@ export class Interp {
     this.frame = saved;
     this.depth--;
     const r = this.ret;
-    if (this.clock >= this.deadline || --this.budget < 0) yield;
+    if (this.clock >= this.deadline || --this.budget < 0) yield* this.tick();
     if (f.ret === 'void') return undefined;
     if (f.ret === 'String') return typeof r === 'string' ? r : String(r);
     return coerce(f.ret, r, this.wide);

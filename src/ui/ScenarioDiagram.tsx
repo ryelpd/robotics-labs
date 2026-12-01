@@ -270,6 +270,23 @@ function partGlyph(p: MissionPart) {
           <rect x={-3} y={-6} width={14} height={12} rx={1.5} fill="#38bdf8" stroke="#1d2350" strokeWidth={1} />
         </g>
       );
+    case 'sr595':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#1d4ed8" stroke="#1d2350" strokeWidth={1.2} />
+          <rect x={-8} y={-6} width={14} height={8} rx={1} fill="#111827" />
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+            <circle key={i} cx={-13 + i * 4.4} cy={7} r={1.6} fill="#ef4444" stroke="#1d2350" strokeWidth={0.6} />
+          ))}
+        </g>
+      );
+    case 'touchpad':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#14532d" stroke="#1d2350" strokeWidth={1.2} />
+          <circle cx={3} cy={-1} r={8} fill="#d9a441" stroke="#1d2350" strokeWidth={1} />
+        </g>
+      );
     case 'mq2':
       return (
         <g>

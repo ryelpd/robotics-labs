@@ -137,6 +137,45 @@ export class Tester {
     return this.sim.peek().board.wifi;
   }
 
+  /**
+   * keadaan ESP32 Paket 2: deep sleep (lama tidur terjadwal & sumber bangun ext0 selama tidur),
+   * jumlah boot, sinkron NTP, dan jumlah tulis flash NVS
+   */
+  esp32(): {
+    sleeping: boolean;
+    /** lama tidur terjadwal timer (ms) untuk tidur saat ini; Infinity bila tanpa timer, 0 bila tidak tidur */
+    napMs: number;
+    ext0: { pin: number; level: number } | null;
+    boots: number;
+    wakeCause: number;
+    ntpSynced: boolean;
+    nvsWrites: number;
+  } {
+    const rt = this.sim.rt;
+    const sl = rt.sleep;
+    return {
+      sleeping: sl.active,
+      napMs: sl.active ? (sl.until - sl.sleptAt) / 1000 : 0,
+      ext0: sl.ext0 ? { ...sl.ext0 } : null,
+      boots: sl.boots,
+      wakeCause: sl.cause,
+      ntpSynced: rt.clock.synced,
+      nvsWrites: rt.nvsVersion,
+    };
+  }
+
+  /** patok jam dunia (detik epoch UTC) yang dijawab server NTP pada sinkron berikutnya */
+  setWallClock(epochSec: number) {
+    this.sim.rt.wallClock = () => epochSec;
+  }
+
+  /** cabut lalu sambungkan lagi daya papan: sketsa mulai dari awal, flash NVS tetap */
+  powerCycle() {
+    this.sim.stop();
+    const r = this.sim.start();
+    if (!r.ok) throw new SketchStopped(r.error ? `Baris ${r.error.line}: ${r.error.msg}` : 'rangkaian bermasalah');
+  }
+
   pass(id: string, detail = '') {
     this.results.set(id, { pass: true, detail });
   }
@@ -167,6 +206,8 @@ export function challengeById(id: string): Challenge | undefined {
 
 /** batas waktu nyata penilaian (ms) — melindungi dari sketsa yang sangat berat */
 const WALL_LIMIT_MS = 8000;
+/** jam dunia baku penilaian (Kamis 1 Jan 2026 00:00:00 UTC) agar hasil NTP selalu sama */
+export const GRADE_EPOCH = 1767225600;
 
 export function gradeChallenge(challengeOrId: Challenge | string, sub: Submission): GradeResult {
   const ch = typeof challengeOrId === 'string' ? challengeById(challengeOrId) : challengeOrId;
@@ -190,7 +231,7 @@ export function gradeChallenge(challengeOrId: Challenge | string, sub: Submissio
 
   let sim: SimulationSession;
   try {
-    sim = createSimulation({ parts: sub.parts, wires: sub.wires, code: sub.code, seed: 1234, light: 0.8 });
+    sim = createSimulation({ parts: sub.parts, wires: sub.wires, code: sub.code, seed: 1234, light: 0.8, epoch: GRADE_EPOCH });
   } catch (e) {
     return finish(new Map(), `Rangkaian tidak valid: ${(e as Error).message}`, 0);
   }

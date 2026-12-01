@@ -2,6 +2,7 @@
 import { CATALOG, findPin, pinKey, pinsByLabel, type PartType } from '../lab/catalog';
 import { MISSIONS, type Mission, type MissionPart } from '../lab/missions';
 import { normalizeMission } from '../lab/validate';
+import { PowerMeter, estimatePower } from '../sim/power';
 import { appendTail, pushCapped } from './buffer';
 import {
   INPUT_PULLUP,
@@ -16,6 +17,8 @@ import { compile, Interp } from '../sim/interp';
 import { SketchError } from '../sim/lexer';
 import { RobotSim } from '../sim/robot';
 import { WorldRunner, type WorldDef, type WorldPart } from '../sim/world';
+import { SketchDebugger } from '../sim/debug';
+import { debugView, type DebugView } from '../sim/debug-view';
 
 export interface SimConfig {
   missionId?: string;
@@ -26,6 +29,11 @@ export interface SimConfig {
   light?: number;
   autoWire?: boolean;
   seed?: number;
+  /**
+   * Jam dunia (detik epoch UTC) yang dijawab server NTP tiruan ESP32. Bila diisi, jam dipatok ke
+   * nilai ini sehingga hasil getLocalTime() tetap (untuk test & penilai); bila kosong memakai jam nyata.
+   */
+  epoch?: number;
   onSerial?: (chunk: string) => void;
   onWarn?: (msg: string) => void;
   onWifiTx?: (info: { url: string; payload: string; count: number }) => void;
@@ -38,7 +46,7 @@ export interface SimSnapshot {
   boardKind: BoardKind;
   board: {
     uno: { on: number; l: number; tx: number; rx: number };
-    esp32: { on: number; led: number; wifi: number; tx: number };
+    esp32: { on: number; led: number; wifi: number; tx: number; sleep: number; boots: number };
     lcd: { on: boolean; backlight: boolean; rows: [string, string] };
     wifi: {
       status: number;
@@ -52,6 +60,8 @@ export interface SimSnapshot {
   };
   parts: Record<string, Record<string, any>>;
   robot: { x: number; y: number; th: number; dist: number; odo: number; hit: boolean; arena: boolean } | null;
+  /** perkiraan arus: saat ini, rata-rata sejak menyala, puncak (mA), dan muatan terpakai (mAh) */
+  power: { ma: number; avgMa: number; peakMa: number; mAh: number };
   stepsDone: boolean[];
   serial: string;
   warnings: string[];
@@ -135,6 +145,13 @@ export class SimulationSession {
   private gen: Generator<void, void, void> | null = null;
   private target = 0;
   private lastWifiTx = 0;
+  /** pencatat daya (perkiraan arus papan + modul) */
+  readonly power = new PowerMeter();
+  /**
+   * Debugger sketsa: setBreakpoints([baris]), resume(), step(), stepOver(), stepOut(), pause(); variabel lewat debugView().
+   * Titik henti bertahan antar-start(); saat berhenti, step()/runFor() tidak memajukan jam simulasi.
+   */
+  readonly debug = new SketchDebugger();
 
   constructor(config: SimConfig = {}) {
     this.config = config;
@@ -152,13 +169,18 @@ export class SimulationSession {
       },
     );
     if (config.seed !== undefined) this.rt.setSeed(config.seed);
+    if (config.epoch !== undefined) {
+      const epoch = config.epoch;
+      this.rt.wallClock = () => epoch;
+    }
 
     this.circuit = new Circuit(
       this.rt.board,
       (id) => this.world.props(id, this.baseProps(id)),
-      () => ({ light: this.light }),
+      () => ({ light: this.world.envLight(this.light) }),
     );
     this.rt.io = this.circuit;
+    this.world.physReset = (id) => this.circuit.physReset(id);
     this.initTail(config);
   }
 
@@ -351,10 +373,12 @@ export class SimulationSession {
 
     this.it = new Interp(prog, host);
     this.gen = this.it.main();
+    this.debug.attach(this.it);
     this.target = 0;
     this.serialBuf = '';
     this.warnings = [...warnings];
     this.lastWifiTx = 0;
+    this.power.reset();
     this.circuit.powered = true;
     this.running = true;
     this.robot.reset();
@@ -364,6 +388,11 @@ export class SimulationSession {
   step(dtSec: number, opts?: { maxWallMs?: number }) {
     const step = Math.min(Math.max(0, dtSec), 0.05);
     const tStart = Date.now();
+    // debugger berhenti: jam simulasi, dunia, dan robot membeku
+    if (this.running && this.debug.paused) {
+      this.circuit.update(0, this.outParts);
+      return;
+    }
     if (this.world.logic) this.world.step(step);
     if (this.running && this.it && this.gen) {
       const it = this.it;
@@ -374,6 +403,11 @@ export class SimulationSession {
         while (it.clock < this.target) {
           it.budget = 4000;
           if (this.gen.next().done) break;
+          if (this.debug.paused) {
+            // titik henti: jam berhenti tepat di pernyataan ini
+            this.target = Math.max(t0, Math.min(this.target, it.clock));
+            break;
+          }
           if (opts?.maxWallMs !== undefined && Date.now() - tStart > opts.maxWallMs) {
             if (it.clock < this.target) this.target = Math.max(it.clock, t0 + 1);
             break;
@@ -390,13 +424,21 @@ export class SimulationSession {
         }
       }
       if (this.running) {
+        this.rt.wifiTick(this.target);
         this.rt.board.frame(t0, this.target);
+        this.rt.wifiTick(this.target);
       }
     }
 
     this.circuit.update(step, this.outParts);
+    // kejadian tidur/bangun hanya untuk log UI browser
+    if (this.rt.events.length > 64) this.rt.events.splice(0, this.rt.events.length - 64);
 
     const b = this.rt.board;
+    const tx = this.running && b.wifi.txCount !== this.lastWifiTx;
+    if (this.running) {
+      this.power.add(step, estimatePower(this.rt, true, [...this.parts.values()], this.outParts, (id) => this.circuit.fromBattery(id), tx));
+    }
     if (this.running && b.wifi.txCount !== this.lastWifiTx) {
       this.lastWifiTx = b.wifi.txCount;
       this.config.onWifiTx?.({
@@ -432,6 +474,7 @@ export class SimulationSession {
   stop() {
     if (!this.running) return;
     this.running = false;
+    this.debug.detach();
     this.it = null;
     this.gen = null;
     this.circuit.powered = false;
@@ -450,6 +493,11 @@ export class SimulationSession {
     running: boolean;
   } {
     return { parts: this.outParts, board: this.rt.board, serial: this.serialBuf, clockUs: this.target, running: this.running };
+  }
+
+  /** tempat debugger berhenti + variabel global & lokal (null bila sketsa tidak sedang berhenti) */
+  debugView(): DebugView | null {
+    return debugView(this.debug);
   }
 
   /** misi yang sedang dimuat (null untuk rangkaian bebas) */
@@ -482,6 +530,8 @@ export class SimulationSession {
           led: this.running ? (b.mode[2] === OUTPUT ? b.avg[2] : b.mode[2] === INPUT_PULLUP ? 0.03 : 0) : 0,
           wifi: this.running ? (b.wifi.status === WL_CONNECTED ? 1 : b.wifi.connectAt >= 0 ? 0.5 : 0) : 0,
           tx: 0,
+          sleep: this.running && this.rt.sleep.active ? 1 : 0,
+          boots: this.running ? this.rt.sleep.boots : 0,
         },
         lcd: {
           on: b.lcd.on,
@@ -500,6 +550,7 @@ export class SimulationSession {
       },
       parts,
       robot: this.motors() ? this.robot.snapshot() : null,
+      power: { ma: this.running ? this.power.now.ma : 0, avgMa: this.power.avgMa, peakMa: this.power.peak, mAh: this.power.mAh },
       stepsDone,
       serial: this.serialBuf,
       warnings: [...this.warnings],

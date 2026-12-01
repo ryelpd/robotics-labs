@@ -90,5 +90,7 @@ export {
 } from '../sim/circuit';
 
 export { compile, Interp } from '../sim/interp';
+export { SketchDebugger, type DebugStop, type DebugReason } from '../sim/debug';
+export { debugView, formatVar, type DebugView, type DebugVar } from '../sim/debug-view';
 export { SketchError } from '../sim/lexer';
 export { RobotSim, ARENA, ROBOT_DIM } from '../sim/robot';

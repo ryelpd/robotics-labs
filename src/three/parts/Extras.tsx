@@ -3,9 +3,9 @@ import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { CATALOG, MOD } from '../../lab/catalog';
-import type { PartInst } from '../../lab/store';
+import { setTouch, useLab, type PartInst } from '../../lab/store';
 import { live } from '../../sim/sim';
-import { Box, Cyl, MAT, MaleHeader, std } from '../kit';
+import { Box, Cyl, MAT, MaleHeader, std, useGrab } from '../kit';
 import { drawHole, drawSilkBox, pcbTexture, type SilkDraw, type SilkLabel } from '../textures';
 
 const TOP = MOD.top;
@@ -422,6 +422,93 @@ export function StepperModule({ part }: { part: PartInst }) {
           <Box s={[2.1, 1.1, 11.5]} p={[0, 3.2, -4.8]} m={m.pointer} />
         </group>
       </group>
+    </group>
+  );
+}
+
+// ───────── Pelat sentuh (pin sentuh kapasitif ESP32) ─────────
+export function TouchpadModule({ part }: { part: PartInst }) {
+  const def = CATALOG.touchpad;
+  const pcb = usePcb('touchpad', 30, 24, '#14532d', '#0f3d22', [
+    ...pinLabels('touchpad'),
+    { t: 'TOUCH', x: 3, z: 10, s: 0.95, align: 'center', a: 0.85 },
+  ], headerOutline('touchpad'));
+  const m = useMats(() => ({
+    pad: new THREE.MeshStandardMaterial({ color: '#d9a441', metalness: 0.85, roughness: 0.28 }),
+    glow: new THREE.MeshBasicMaterial({ color: '#7dd3fc', transparent: true, opacity: 0, depthWrite: false }),
+    skin: std('#e8b48f', 0.6),
+  }));
+  const finger = useRef<THREE.Group>(null!);
+  const id = part.id;
+  const grab = useGrab({
+    cursor: 'pointer',
+    start: () => setTouch(id, true),
+    end: () => setTouch(id, false),
+  });
+  useFrame((_, dt) => {
+    const on = !!useLab.getState().parts[id]?.props.touched;
+    m.glow.opacity += ((on ? 0.45 : 0) - m.glow.opacity) * Math.min(1, dt * 12);
+    const g = finger.current;
+    if (g) {
+      const ty = on ? TOP + 3.2 : TOP + 16;
+      g.position.y += (ty - g.position.y) * Math.min(1, dt * 14);
+      g.visible = g.position.y < TOP + 15;
+    }
+  });
+  return (
+    <group>
+      <Box s={[30, MOD.thick, 24]} p={[0, PCB_Y, 0]} m={pcb} />
+      <MaleHeader pins={def.pins} />
+      {/* pelat tembaga berlapis emas + jejak ke pin */}
+      <group {...grab}>
+        <Cyl r={8.2} h={0.35} p={[3, TOP + 0.18, -1]} m={m.pad} seg={40} />
+        <Cyl r={9.2} h={0.2} p={[3, TOP + 0.4, -1]} m={m.glow} seg={40} cast={false} />
+      </group>
+      <Box s={[6.5, 0.12, 0.9]} p={[-7.6, TOP + 0.06, 0]} m={m.pad} cast={false} />
+      {/* ujung jari saat disentuh */}
+      <group ref={finger} position={[3, TOP + 16, -1]} visible={false}>
+        <Cyl r={4.2} h={9} p={[0, 4.5, 0]} m={m.skin} seg={20} cast={false} />
+      </group>
+    </group>
+  );
+}
+
+// ───────── 74HC595 + 8 LED ─────────
+export function Sr595Module({ part }: { part: PartInst }) {
+  const def = CATALOG.sr595;
+  const pcb = usePcb('sr595', 44, 24, '#1d4ed8', '#163a9c', [
+    ...pinLabels('sr595', 2.3, 0.8),
+    { t: '74HC595', x: 4, z: -9.6, s: 0.9, align: 'center', a: 0.85 },
+    ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ t: `Q${i}`, x: -9 + i * 3.6, z: 10.2, s: 0.62, align: 'center' as const, a: 0.8 })),
+  ], headerOutline('sr595'));
+  const leds = useMats(() =>
+    Object.fromEntries(
+      [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [
+        `l${i}`,
+        new THREE.MeshStandardMaterial({ color: '#4a0b0b', emissive: '#ff2a1a', emissiveIntensity: 0, roughness: 0.3, transparent: true, opacity: 0.92 }),
+      ]),
+    ) as Record<string, THREE.MeshStandardMaterial>,
+  );
+  useFrame(() => {
+    const o = live.parts[part.id];
+    const q = Number(o?.q ?? 0);
+    const br = Number(o?.b ?? 0);
+    for (let i = 0; i < 8; i++) leds[`l${i}`].emissiveIntensity = (q >> i) & 1 ? 0.4 + 2.6 * br : 0;
+  });
+  return (
+    <group>
+      <Box s={[44, MOD.thick, 24]} p={[0, PCB_Y, 0]} m={pcb} />
+      <MaleHeader pins={def.pins} />
+      {/* IC DIP-16 */}
+      <Box s={[19.5, 3.4, 6.6]} p={[4, TOP + 1.7, -3]} m={MAT.chip} />
+      <Cyl r={0.7} h={0.2} p={[-4.6, TOP + 3.45, -5.2]} m={MAT.plastic} seg={12} cast={false} />
+      {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+        <group key={i}>
+          <Box s={[0.6, 1.4, 1.2]} p={[-4.9 + i * 2.54, TOP + 0.7, -7]} m={MAT.silver} cast={false} />
+          <Box s={[0.6, 1.4, 1.2]} p={[-4.9 + i * 2.54, TOP + 0.7, 1]} m={MAT.silver} cast={false} />
+          <Box s={[2.2, 1.2, 1.4]} p={[-9 + i * 3.6, TOP + 0.6, 7.2]} m={leds[`l${i}`]} cast={false} />
+        </group>
+      ))}
     </group>
   );
 }

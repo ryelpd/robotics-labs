@@ -81,8 +81,29 @@ function WorldCamera({ id }: { id: string }) {
   );
 }
 
-function Sky() {
+/** terang langit dunia aktif (null = ikut penggeser "Lampu ruang"); dibaca lampu panggung di Scene.tsx */
+export const worldSky: { day: number | null } = { day: null };
+
+const MOON = new THREE.Color('#9fb4e8');
+const SUN = new THREE.Color('#fff4e0');
+const DUSK = new THREE.Color('#ffb070');
+
+function Sky({ day }: { day?: () => number }) {
   const scene = useThree((s) => s.scene);
+  const sun = useRef<THREE.DirectionalLight>(null!);
+  const amb = useRef<THREE.AmbientLight>(null!);
+  useEffect(() => () => { worldSky.day = null; }, []);
+  useFrame(() => {
+    if (!day) return;
+    const d = Math.max(0, Math.min(1, day()));
+    worldSky.day = d;
+    // malam: cahaya bulan kebiruan; senja: jingga; siang: putih hangat
+    sun.current.intensity = 0.1 + 1.4 * d;
+    const c = sun.current.color;
+    if (d < 0.15) c.copy(MOON);
+    else c.copy(DUSK).lerp(SUN, Math.min(1, (d - 0.15) / 0.5));
+    amb.current.intensity = 0.06 + 0.29 * d;
+  });
   useEffect(() => {
     const fog = scene.fog as THREE.Fog | null;
     const prev = fog ? { near: fog.near, far: fog.far } : null;
@@ -100,6 +121,7 @@ function Sky() {
   return (
     <>
       <directionalLight
+        ref={sun}
         position={[1800, 3200, 1400]}
         intensity={1.5}
         color="#fff4e0"
@@ -113,7 +135,7 @@ function Sky() {
         shadow-camera-far={8000}
         shadow-bias={-0.0005}
       />
-      <ambientLight intensity={0.35} />
+      <ambientLight ref={amb} intensity={0.35} />
       {/* tanah di luar diorama */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -6, 0]} receiveShadow>
         <planeGeometry args={[30000, 30000]} />
@@ -134,7 +156,7 @@ export function WorldScene({ id }: { id: string }) {
   return (
     <>
       <WorldCamera id={id} />
-      <Sky />
+      <Sky day={mod.daylight ? () => mod.daylight!(logic) : undefined} />
       <View logic={logic} />
     </>
   );

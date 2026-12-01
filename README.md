@@ -18,18 +18,36 @@
   - Pustaka standar: **ArduinoJson** (`JsonDocument`, `serializeJson`/`deserializeJson`, nilai bawaan `|`), **WebServer** (ESP32 menyajikan halaman web, `server.on`, `server.arg`), dan **PubSubClient** (MQTT: publish, subscribe, callback `byte* payload`).
   - Tombol **📱 Ponsel** membuka ponsel virtual: aplikasi **Browser** menampilkan halaman dari ESP32 (HTML disanitasi, tautan & form diteruskan ke papan) dan aplikasi **MQTT** berisi topik, grafik nilai, tombol ON/OFF, dan form kirim pesan ke broker lokal.
   - Fungsi sebagai callback, `strcmp`/`atoi`/`sprintf`/`dtostrf`, dan galat berbahasa Indonesia untuk pola yang belum didukung (lambda, range-for).
-- **31 Komponen & Modul**
+- **Fitur khas ESP32 (Paket 2)**
+  - **PWM `ledc`**: API core 3.x (`ledcAttach`, `ledcWrite(pin, …)`, `ledcFade`) maupun 2.x (`ledcSetup`/`ledcAttachPin`/`ledcWrite(kanal, …)`), `ledcWriteTone`/`ledcWriteNote`, cek batas frekuensi × resolusi ≤ 80 MHz, dan servo lewat PWM 50 Hz.
+  - **`dacWrite`** (GPIO25/26), **`touchRead`** dengan komponen *pelat sentuh* (klik & tahan di meja), dan objek `ESP` (`ESP.restart()`, `ESP.getFreeHeap()`, …).
+  - **Preferences (flash NVS)**: data `putInt`/`getString`/… bertahan walau daya dicabut atau halaman dimuat ulang; Inspector ESP32 menampilkan isinya, memperingatkan tipe yang tidak cocok dan penulisan berlebihan.
+  - **Deep sleep & light sleep**: bangun oleh timer, tombol (`ext0`), atau sentuhan; `setup()` berjalan lagi saat bangun, variabel `RTC_DATA_ATTR` tetap, `millis()` mulai dari 0. Inspector menampilkan hitung mundur dan jumlah boot.
+  - **Jam internet (NTP)**: `configTime`/`configTzTime`, `getLocalTime(&tm)`, `struct tm`, `time()`, `strftime`, `Serial.println(&tm, "%H:%M")`. Jam awal bisa diatur di Inspector (mis. 06:29:50) untuk menguji alarm.
+- **Paket 3: interupsi, multitasking, radio & alat ukur**
+  - **Interupsi** `attachInterrupt`/`detachInterrupt` (RISING/FALLING/CHANGE/LOW; Uno hanya D2 & D3), ISR menyela `delay()`, `noInterrupts()`, `IRAM_ATTR`, peringatan `delay()` di dalam ISR. ESP32 `INPUT_PULLDOWN`.
+  - **`shiftOut`/`shiftIn`** dan modul **74HC595 + 8 LED** (bisa dirantai lewat Q7S, PWM di OE untuk meredupkan); **pemindai I²C** (`Wire.beginTransmission/endTransmission`) dan alamat modul LCD (0x27/0x3F) & OLED (0x3C/0x3D) yang bisa salah seperti di dunia nyata.
+  - **Peringatan 5 V ke pin ESP32** dan **pencatat daya**: arus saat ini/rata-rata/puncak, mAh terpakai, rincian per modul, dan perkiraan umur baterai (deep sleep terlihat dampaknya).
+  - **WiFi realistis**: sinyal kuat/lemah/router mati, tombol *Restart router*, sambung ulang otomatis, `WiFi.scanNetworks()`, HTTP habis waktu (-11) saat sinyal lemah.
+  - **Bluetooth Serial** (`BluetoothSerial`) dan **ESP-NOW** (`esp_now_*`, callback kirim/terima) dengan aplikasi *Bluetooth* (terminal) dan *ESP-NOW* (ESP32 kedua virtual) di ponsel.
+  - **FreeRTOS**: `xTaskCreate`/`xTaskCreatePinnedToCore`, `vTaskDelay`, `vTaskDelete`, mutex/semaphore, dan antrean (`xQueueSend/Receive`) — tugas berjalan bersamaan dengan jam masing-masing.
+  - **Debugger langkah demi langkah**: klik nomor baris untuk memasang titik henti; simulasi berhenti di baris itu dan panel menampilkan variabel lokal & global. Tombol Lanjut (F8), Langkah (F11), Langkah lewati (F10), Keluar (Shift+F11), Jeda — juga di dalam ISR dan tugas FreeRTOS.
+  - **Tab Logika** (penganalisis logika): bentuk sinyal tiap pin terhadap waktu — PWM, pulsa servo, nada, shiftOut — dengan pengukuran frekuensi, duty, dan lebar pulsa.
+- **33 Komponen & Modul**
   - **Papan**: Arduino Uno R3, ESP32 DevKit V1, Breadboard 280 lubang.
   - **Keluaran**: LED 5 mm, LED RGB, Buzzer Piezo (WebAudio), LCD 16×2 I²C, 7-Segment 4-Digit (TM1637), OLED 128×64 I²C (SSD1306), Cincin NeoPixel 12-LED (WS2812B).
-  - **Masukan**: Tombol tekan, Potensiometer 10 kΩ, Keypad Matriks 4×4, Joystick Analog 2-Sumbu (KY-023), Pembaca RFID RC522 (SPI, kartu virtual).
+  - **Masukan**: Tombol tekan, Potensiometer 10 kΩ, Keypad Matriks 4×4, Joystick Analog 2-Sumbu (KY-023), Pembaca RFID RC522 (SPI, kartu virtual), Pelat Sentuh Logam (pin sentuh ESP32).
+  - **Register geser**: Modul 74HC595 + 8 LED.
   - **Sensor**: Ultrasonik (HC-SR04), Sensor Cahaya (LDR), Suhu & Kelembapan (DHT11), Sensor Gerak PIR (HC-SR501), Sensor Garis IR (TCRT5000), Pot Bunga & Sensor Kelembapan Tanah (YL-69), Sensor Gas MQ-2 (dengan masa pemanasan), Sensor Hujan (FC-37 + LM393), Timbangan Load Cell + HX711.
   - **Aktuator & Daya**: Servo SG90/MG996R (berbagai horn), Motor Gir TT + Roda, Driver Motor L298N, Relay 1-Channel 5V (`COM/NO/NC`), Pompa Air Mini 5V, Motor Stepper 28BYJ-48 + ULN2003, Kotak Baterai 4×AA.
-- **49 Skenario Terpandu + Mode Eksperimen Bebas**
+- **56 Skenario Terpandu + Mode Eksperimen Bebas**
   - Mulai dari *Halo, LED*, *Lampu Lalu Lintas*, *Piano Mini*, hingga *Robot Penghindar Rintangan*, *Robot Pengikut Garis (Line Follower)*, *Kunci Brankas Pintar*, *Stasiun Cuaca IoT (ESP32)*, *Smart Greenhouse IoT*, dan *Penyiram Pot Bunga Otomatis*.
   - IoT (47–49): *Saklar Lampu lewat Web*, *Dashboard MQTT Rumah*, *Papan Info Cuaca (JSON)*.
+  - Fitur ESP32 (50–52): *Lampu Tidur Sentuh* (touch + ledc + Preferences), *Sensor Suhu Hemat Baterai* (deep sleep), *Jam Alarm Internet* (NTP + LCD).
+  - Paket 3 (53–56): *Lampu Berjalan 74HC595* (shiftOut + interupsi), *Remote Rumah via Bluetooth*, *Bel Nirkabel ESP-NOW*, *Multitasking FreeRTOS*.
   - Skenario dunia nyata (31–46): *Monitor Tandon Air*, *Inkubator Telur*, *Lampu Koridor Hemat Energi*, *Alarm Rumah dengan PIN*, *Penyeberangan untuk Tunanetra*, *Kipas Termostat*, *Timer Dapur*, *Lengan Pan-Tilt*, *Peringatan Dini Banjir (ESP32)*, *Bel Pintu Pintar (ESP32)*, *Saklar Lampu Jarak Jauh (ESP32)*, *Detektor Kebocoran Gas LPG*, *Atap Jemuran Otomatis*, *Absensi RFID*, *Dispenser Pakan*, dan *Tirai Jendela Otomatis*.
 - **Mode Tantangan dengan Penilaian Otomatis**
-  - 9 tantangan pemrograman bernilai (T1–T9): kedipan tepat 2 Hz, SOS Morse, jadwal lampu lalu lintas, peredup terbalik, sensor parkir 3 zona, termometer dengan peringatan, penghitung tombol (deteksi tepi), servo penyapu, dan kirim data cuaca ESP32 (JSON + `millis()`).
+  - 12 tantangan pemrograman bernilai (T1–T12): kedipan tepat 2 Hz, SOS Morse, jadwal lampu lalu lintas, peredup terbalik, sensor parkir 3 zona, termometer dengan peringatan, penghitung tombol (deteksi tepi), servo penyapu, kirim data cuaca ESP32 (JSON + `millis()`), sensor hemat baterai (deep sleep), lampu sentuh pintar (touch + ledc + Preferences), dan jadwal lampu teras (NTP).
   - Tombol **Periksa jawaban** menjalankan kode siswa di simulasi terpisah (Web Worker) dengan skenario uji, lalu memberi nilai per kriteria beserta angka terukur dan petunjuk perbaikan. Nilai terbaik tersimpan di browser.
   - Bisa dipakai LMS: embed `?challenge=<id>`, perintah `grade()`, dan event `grade`; atau dinilai tanpa browser lewat `gradeChallenge()` di core.
 - **Mode Mobil 3D**
@@ -38,7 +56,8 @@
   - Kamera kejar atau tampak atas, jejak lintasan, telemetri kecepatan/jarak/sonar/IR, dan deteksi tabrakan.
 - **Mode Dunia (uji di dunia nyata tiruan)**
   - Setelah rangkaian lengkap, tombol **Mode Dunia** memindahkan rangkaianmu ke diorama 3D yang hidup: dunia menggerakkan sensor (kereta mendekat, mobil mundur, air sungai naik, penyusup datang) dan bereaksi pada aktuator (palang, lampu, buzzer, pompa, NeoPixel).
-  - 6 dunia untuk 7 misi: **Perlintasan kereta** (11), **Persimpangan jalan** (02, 35 — mobil patuh lampu, pejalan kaki & tunanetra menekan tombol), **Garasi parkir** (07), **Tandon air rumah** (31 — pemakaian air sepanjang hari), **Sungai & jembatan** (39 — hujan, banjir kiriman, status Siaga), **Radar pengawas** (28).
+  - 11 dunia, termasuk diorama ruangan Gelombang 2: *Koridor kos* (lampu koridor & PIR, senja ke malam), *Halaman jemuran* (cuaca sehari, atap servo), *Dapur rumah* (kebocoran LPG, exhaust, risiko kebakaran), *Kamar Dina* (tirai otomatis & privasi), dan *Kamar kos panas* (kipas termostat).
+  - Gelombang 1 — 6 dunia untuk 7 misi: **Perlintasan kereta** (11), **Persimpangan jalan** (02, 35 — mobil patuh lampu, pejalan kaki & tunanetra menekan tombol), **Garasi parkir** (07), **Tandon air rumah** (31 — pemakaian air sepanjang hari), **Sungai & jembatan** (39 — hujan, banjir kiriman, status Siaga), **Radar pengawas** (28).
   - Statistik, log kejadian, dan **insiden otomatis** (palang terlambat, tabrakan, konflik lampu, tandon kering/meluap, peringatan banjir telat, penyusup lolos) — sketsa yang salah langsung terlihat akibatnya.
 - **Fisika Umpan Balik**
   - Aktuator memengaruhi sensor: pompa mengisi tandon (jarak HC-SR04 mengecil), lampu pemanas & kipas mengubah suhu DHT, kipas exhaust membuang gas MQ-2, servo pintu pakan menambah berat di timbangan, pompa membasahi tanah.
@@ -85,8 +104,10 @@ Aplikasi akan berjalan di `http://127.0.0.1:5173/` (atau port berikutnya jika su
 | `npm run test:components` | Test komponen tambahan, fisika umpan balik, & misi 42–46 (`scripts/components-test.ts`) |
 | `npm run test:missions` | Test misi 31–41 (`scripts/missions-extra-test.ts`) |
 | `npm run test:car` | Test Mode Mobil: pagar dunia, setir manual, line follower & penghindar di dunia 3D (`scripts/car-test.ts`) |
-| `npm run test:worlds` | Test Mode Dunia: tiap dunia dijalankan bersama sketsa misinya, termasuk sketsa yang sengaja salah (`scripts/worlds-test.ts`, `world-a-test.ts`, `world-b-test.ts`) |
-| `npm run test:iot` | Test jaringan tiruan, sanitasi HTML, pustaka ESP32 IoT, dan misi 47–49 (`scripts/net-test.ts`, `iot-engine-test.ts`, `iot-missions-test.ts`) |
+| `npm run test:worlds` | Test Mode Dunia: tiap dunia dijalankan bersama sketsa misinya, termasuk sketsa yang sengaja salah (`scripts/worlds-test.ts`, `world-a-test.ts`, `world-b-test.ts`, `world-c-test.ts`) |
+| `npm run test:debug` | Test debugger: titik henti, langkah, variabel, ISR & tugas FreeRTOS (`scripts/debugger-test.ts`) |
+| `npm run test:iot` | Test jaringan tiruan, sanitasi HTML, pustaka ESP32 IoT, Paket 2 & 3, dan misi 47–56 (`scripts/net-test.ts`, `iot-engine-test.ts`, `iot-missions-test.ts`, `esp32-p2-test.ts`, `esp2-missions-test.ts`, `engine-p3-test.ts`, `p3-missions-test.ts`) |
+| `npm run test:logic` | Test perekam & pengukuran tab Logika (`scripts/logic-test.ts`) |
 | `npm run test:challenges` | Test penilai: solusi acuan 100%, kode awal & varian salah gagal (`scripts/challenges-test.ts`) |
 | `npm test` | Typecheck + seluruh suite test di atas |
 
@@ -291,7 +312,7 @@ console.log(hasil.percent, hasil.results);
 
 ```text
 ├── scripts/
-│   ├── challenges-test.ts    # Penilai tantangan T1–T9
+│   ├── challenges-test.ts    # Penilai tantangan T1–T12
 │   ├── components-test.ts    # Komponen tambahan, fisika umpan balik, misi 42–46
 │   ├── core-test.ts          # Unit test headless core (multi-instance, custom circuit)
 │   ├── missions-extra-test.ts# Misi 31–41
