@@ -31,6 +31,7 @@
   - **WiFi realistis**: sinyal kuat/lemah/router mati, tombol *Restart router*, sambung ulang otomatis, `WiFi.scanNetworks()`, HTTP habis waktu (-11) saat sinyal lemah.
   - **Bluetooth Serial** (`BluetoothSerial`) dan **ESP-NOW** (`esp_now_*`, callback kirim/terima) dengan aplikasi *Bluetooth* (terminal) dan *ESP-NOW* (ESP32 kedua virtual) di ponsel.
   - **FreeRTOS**: `xTaskCreate`/`xTaskCreatePinnedToCore`, `vTaskDelay`, `vTaskDelete`, mutex/semaphore, dan antrean (`xQueueSend/Receive`) — tugas berjalan bersamaan dengan jam masing-masing.
+  - **Debugger langkah demi langkah**: klik nomor baris untuk memasang titik henti; simulasi berhenti di baris itu dan panel menampilkan variabel lokal & global. Tombol Lanjut (F8), Langkah (F11), Langkah lewati (F10), Keluar (Shift+F11), Jeda — juga di dalam ISR dan tugas FreeRTOS.
   - **Tab Logika** (penganalisis logika): bentuk sinyal tiap pin terhadap waktu — PWM, pulsa servo, nada, shiftOut — dengan pengukuran frekuensi, duty, dan lebar pulsa.
 - **33 Komponen & Modul**
   - **Papan**: Arduino Uno R3, ESP32 DevKit V1, Breadboard 280 lubang.
@@ -55,6 +56,7 @@
   - Kamera kejar atau tampak atas, jejak lintasan, telemetri kecepatan/jarak/sonar/IR, dan deteksi tabrakan.
 - **Mode Dunia (uji di dunia nyata tiruan)**
   - Setelah rangkaian lengkap, tombol **Mode Dunia** memindahkan rangkaianmu ke diorama 3D yang hidup: dunia menggerakkan sensor (kereta mendekat, mobil mundur, air sungai naik, penyusup datang) dan bereaksi pada aktuator (palang, lampu, buzzer, pompa, NeoPixel).
+  - 11 dunia, termasuk diorama ruangan Gelombang 2: *Koridor kos* (lampu koridor & PIR, senja ke malam), *Halaman jemuran* (cuaca sehari, atap servo), *Dapur rumah* (kebocoran LPG, exhaust, risiko kebakaran), *Kamar Dina* (tirai otomatis & privasi), dan *Kamar kos panas* (kipas termostat).
   - 6 dunia untuk 7 misi: **Perlintasan kereta** (11), **Persimpangan jalan** (02, 35 — mobil patuh lampu, pejalan kaki & tunanetra menekan tombol), **Garasi parkir** (07), **Tandon air rumah** (31 — pemakaian air sepanjang hari), **Sungai & jembatan** (39 — hujan, banjir kiriman, status Siaga), **Radar pengawas** (28).
   - Statistik, log kejadian, dan **insiden otomatis** (palang terlambat, tabrakan, konflik lampu, tandon kering/meluap, peringatan banjir telat, penyusup lolos) — sketsa yang salah langsung terlihat akibatnya.
 - **Fisika Umpan Balik**
@@ -102,7 +104,8 @@ Aplikasi akan berjalan di `http://127.0.0.1:5173/` (atau port berikutnya jika su
 | `npm run test:components` | Test komponen tambahan, fisika umpan balik, & misi 42–46 (`scripts/components-test.ts`) |
 | `npm run test:missions` | Test misi 31–41 (`scripts/missions-extra-test.ts`) |
 | `npm run test:car` | Test Mode Mobil: pagar dunia, setir manual, line follower & penghindar di dunia 3D (`scripts/car-test.ts`) |
-| `npm run test:worlds` | Test Mode Dunia: tiap dunia dijalankan bersama sketsa misinya, termasuk sketsa yang sengaja salah (`scripts/worlds-test.ts`, `world-a-test.ts`, `world-b-test.ts`) |
+| `npm run test:worlds` | Test Mode Dunia: tiap dunia dijalankan bersama sketsa misinya, termasuk sketsa yang sengaja salah (`scripts/worlds-test.ts`, `world-a-test.ts`, `world-b-test.ts`, `world-c-test.ts`) |
+| `npm run test:debug` | Test debugger: titik henti, langkah, variabel, ISR & tugas FreeRTOS (`scripts/debugger-test.ts`) |
 | `npm run test:iot` | Test jaringan tiruan, sanitasi HTML, pustaka ESP32 IoT, Paket 2 & 3, dan misi 47–56 (`scripts/net-test.ts`, `iot-engine-test.ts`, `iot-missions-test.ts`, `esp32-p2-test.ts`, `esp2-missions-test.ts`, `engine-p3-test.ts`, `p3-missions-test.ts`) |
 | `npm run test:logic` | Test perekam & pengukuran tab Logika (`scripts/logic-test.ts`) |
 | `npm run test:challenges` | Test penilai: solusi acuan 100%, kode awal & varian salah gagal (`scripts/challenges-test.ts`) |
