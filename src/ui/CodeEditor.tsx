@@ -257,7 +257,8 @@ export function CodeEditor() {
   const [bpCount, setBpCount] = useState(0);
   const code = useLab((s) => s.code);
   const error = useLab((s) => s.error);
-  const readonly = useLab((s) => s.embed.readonly);
+  // Mode Blok: kode dibuat dari blok, jadi teksnya hanya-baca
+  const readonly = useLab((s) => s.embed.readonly || s.codeMode === 'blok');
   const tabVisible = useLab((s) => s.tab === 'code' && !s.panelMin);
 
   /** kirim titik henti editor ke debugger (dipetakan ke baris program yang sedang berjalan) */
@@ -321,7 +322,7 @@ export function CodeEditor() {
           offField,
           curField,
           debugKeys,
-          readOnlyComp.of(EditorState.readOnly.of(useLab.getState().embed.readonly)),
+          readOnlyComp.of(EditorState.readOnly.of(useLab.getState().embed.readonly || useLab.getState().codeMode === 'blok')),
           theme,
           EditorView.updateListener.of((u) => {
             if (u.docChanged) {

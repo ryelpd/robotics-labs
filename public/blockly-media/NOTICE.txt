@@ -1,0 +1,2 @@
+Berkas di folder ini disalin dari paket npm "blockly" (node_modules/blockly/media)
+Copyright Google LLC / Raspberry Pi Foundation — Apache License 2.0 (lihat node_modules/blockly/LICENSE).

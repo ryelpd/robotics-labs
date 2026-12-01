@@ -42,6 +42,8 @@ export interface Mission {
   runHint: string;
   tryIt: string[];
   learn: string[];
+  /** ruang kerja Mode Blok awal (JSON serialisasi Blockly); bila ada, misi dibuka di mode blok */
+  blocks?: string;
 }
 
 const UKUR_JARAK = `long ukurJarak() {

@@ -1,0 +1,260 @@
+/* Mode Blok (Blockly) — semua kelas berawalan dvb- agar tidak bentrok dengan gaya lain. */
+
+.dvb-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border-bottom: 2px solid var(--ink);
+  background: var(--paper);
+  flex: none;
+  flex-wrap: wrap;
+}
+.dvb-seg {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: var(--paper-2);
+}
+.dvb-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 5px;
+  font: 700 12px/1 var(--font);
+  color: var(--ink-2);
+  transition: background 0.14s, color 0.14s;
+}
+.dvb-seg button:hover:not(.is-on):not(:disabled) {
+  background: rgba(29, 35, 80, 0.08);
+  color: var(--ink);
+}
+.dvb-seg button.is-on {
+  background: #e8930c;
+  color: #fff;
+}
+.dvb-seg button:last-child.is-on {
+  background: var(--ink);
+}
+.dvb-seg button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.dvb-seg button:focus-visible,
+.dvb-mini:focus-visible,
+.dvb-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.dvb-bar-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+.dvb-mini {
+  height: 24px;
+  padding: 0 8px;
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  background: var(--paper-2);
+  font: 700 11px/1 var(--font);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.dvb-mini:hover,
+.dvb-mini[aria-pressed='true'] {
+  background: #fff3d6;
+}
+.dvb-hint {
+  font: 600 10.5px/1.3 var(--mono);
+  color: var(--ink-soft);
+  min-width: 0;
+}
+
+/* area blok + panel kode C++ di bawahnya */
+.dvb-ws {
+  position: relative;
+  flex: 1 1 60%;
+  min-height: 220px;
+  background: #fffaf0;
+}
+.dvb-loading {
+  flex: 1 1 60%;
+  min-height: 220px;
+  display: grid;
+  place-items: center;
+  font: 700 12px/1 var(--mono);
+  color: var(--ink-soft);
+}
+.dvb-codepane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dvb-codepane.is-blok {
+  flex: 0 1 38%;
+  min-height: 120px;
+  border-top: 2px solid var(--ink);
+}
+.dvb-codepane.is-blok .editor {
+  background: #fbf8f1;
+}
+.dvb-codepane.is-hidden {
+  display: none;
+}
+.dvb-codepane.is-solo {
+  flex: 1;
+  border-top: 0;
+}
+
+.dvb-error {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+}
+
+/* layar penuh (dipasang di document.body lewat portal) */
+.dvb-full {
+  position: fixed;
+  inset: 10px;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: 6px 6px 0 var(--ink);
+  overflow: hidden;
+}
+.dvb-full-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 2px solid var(--ink);
+  background: var(--paper-2);
+  flex-wrap: wrap;
+}
+.dvb-full-bar .dvb-btn {
+  margin-left: auto;
+}
+.dvb-full .dvb-ws {
+  flex: 1;
+  min-height: 0;
+}
+
+/* dialog konfirmasi teks → blok */
+.dvb-ask {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(29, 35, 80, 0.32);
+}
+.dvb-ask-card {
+  max-width: 340px;
+  padding: 16px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: 5px 5px 0 var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dvb-ask-card b {
+  font: 800 15px/1.25 var(--font);
+}
+.dvb-ask-card p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.dvb-ask-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+.dvb-btn {
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: var(--paper-2);
+  font: 700 12.5px/1.2 var(--font);
+  color: var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.dvb-btn:hover {
+  background: #fff3d6;
+}
+.dvb-btn.is-warn {
+  background: #ffe1d1;
+}
+
+/* ── penyesuaian tampilan Blockly agar muat di panel sempit ── */
+.dvb-ws .blocklyToolbox,
+.dvb-ws .blocklyToolboxDiv {
+  border-right: 2px solid var(--ink);
+  padding: 4px 0;
+}
+.dvb-ws .blocklyToolboxCategory,
+.dvb-ws .blocklyTreeRow {
+  height: auto;
+  min-height: 28px;
+  padding: 3px 8px 3px 0;
+  margin-bottom: 1px;
+  line-height: 22px;
+}
+.dvb-ws .blocklyToolboxCategoryLabel,
+.dvb-ws .blocklyTreeLabel {
+  display: inline-block;
+  max-width: 74px;
+  padding: 0 6px;
+  font: 700 11px/1.15 var(--font);
+  white-space: normal;
+  color: var(--ink);
+}
+/* ikon kategori kosong — sembunyikan agar kotak alat lebih ramping */
+.dvb-ws .blocklyToolboxCategoryIcon {
+  display: none !important;
+}
+.dvb-ws .blocklyToolboxCategory {
+  border-left-width: 6px !important;
+}
+.dvb-ws .blocklyToolboxSelected .blocklyToolboxCategoryLabel {
+  color: #fff;
+}
+.dvb-ws .blocklyFlyoutLabelText {
+  font: 700 11px/1 var(--mono);
+  fill: var(--ink-soft);
+}
+.dvb-ws .blocklyZoom > image,
+.dvb-ws .blocklyTrash > image {
+  opacity: 0.55;
+}
+.dvb-ws .blocklyZoom > image:hover,
+.dvb-ws .blocklyTrash > image:hover {
+  opacity: 0.9;
+}
+@media (max-width: 760px) {
+  .dvb-ws,
+  .dvb-loading {
+    min-height: 300px;
+  }
+  .dvb-full {
+    inset: 0;
+    border-radius: 0;
+  }
+}
