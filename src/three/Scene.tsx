@@ -14,7 +14,7 @@ import { UsbCable } from './parts/Uno';
 import { matTexture, woodTexture } from './textures';
 import { PendingWire, Wires } from './Wires';
 import { CarCamera, CarModel, CarWorld } from './CarScene';
-import { WorldScene } from './WorldScene';
+import { WorldScene, worldSky } from './WorldScene';
 
 const FOV = 30;
 const BG_DARK = new THREE.Color('#15192b');
@@ -51,7 +51,9 @@ function Lights() {
   const scene = useThree((s) => s.scene);
   const cur = useRef(useLab.getState().light);
   useFrame((_, dt) => {
-    cur.current += (useLab.getState().light - cur.current) * Math.min(1, dt * 6);
+    // Mode Dunia dengan siang-malam: langit dunia yang menentukan terang panggung
+    const goal = worldSky.day !== null ? 0.06 + 0.94 * worldSky.day : useLab.getState().light;
+    cur.current += (goal - cur.current) * Math.min(1, dt * 6);
     const L = cur.current;
     key.current.intensity = 0.03 + 3.3 * L;
     hemi.current.intensity = 0.03 + 0.3 * L;

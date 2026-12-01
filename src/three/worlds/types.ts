@@ -14,4 +14,9 @@ export interface WorldViewModule {
   cams: WorldCam[];
   /** objek dunia; baca keadaan dari `logic` (di-cast ke kelas dunia) dan `live.parts` di useFrame */
   View: FC<{ logic: WorldLogic }>;
+  /**
+   * terang langit 0 (malam) … 1 (siang terik) untuk dunia dengan siang-malam; bila ada,
+   * matahari, cahaya sekitar, dan warna langit panggung mengikutinya.
+   */
+  daylight?: (logic: WorldLogic) => number;
 }

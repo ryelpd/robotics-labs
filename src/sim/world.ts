@@ -22,6 +22,11 @@ export interface WorldCtx {
   setSensor(partId: string, props: Record<string, any>): void;
   /** hapus semua override milik komponen */
   clearSensor(partId: string): void;
+  /**
+   * cahaya lingkungan yang dibaca LDR (0…1, sama dengan penggeser "Lampu ruang");
+   * null = kembali mengikuti penggeser. Dipakai dunia dengan siang-malam.
+   */
+  setLight(v: number | null): void;
 }
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'info';
@@ -88,6 +93,8 @@ export class WorldRunner {
   defId: string | null = null;
   readonly overrides = new Map<string, Record<string, any>>();
   time = 0;
+  /** cahaya lingkungan dari dunia (null = ikut penggeser "Lampu ruang") */
+  light: number | null = null;
 
   constructor(private readonly source: () => { parts: WorldPart[]; out: WorldCtx['out']; powered: boolean }) {}
 
@@ -104,6 +111,9 @@ export class WorldRunner {
       clearSensor: (id) => {
         this.overrides.delete(id);
       },
+      setLight: (v) => {
+        this.light = v === null ? null : Math.max(0, Math.min(1, v));
+      },
     };
   }
 
@@ -111,6 +121,7 @@ export class WorldRunner {
     this.overrides.clear();
     this.merged.clear();
     this.time = 0;
+    this.light = null;
     this.defId = def?.id ?? null;
     this.logic = def ? def.create() : null;
     if (this.logic) this.logic.reset(this.ctx());
@@ -121,6 +132,7 @@ export class WorldRunner {
     this.overrides.clear();
     this.merged.clear();
     this.time = 0;
+    this.light = null;
     this.logic.reset(this.ctx());
   }
 
@@ -135,6 +147,11 @@ export class WorldRunner {
   }
 
   private merged = new Map<string, { base: Record<string, any>; o: Record<string, any>; m: Record<string, any> }>();
+
+  /** cahaya lingkungan yang dilihat rangkaian: milik dunia bila ada, selain itu `fallback` */
+  envLight(fallback: number): number {
+    return this.logic && this.light !== null ? this.light : fallback;
+  }
 
   /** props yang dilihat rangkaian: props asli + override dunia (di-cache; dipanggil sangat sering) */
   props(id: string, base: Record<string, any>): Record<string, any> {

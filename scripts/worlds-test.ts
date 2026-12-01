@@ -34,7 +34,7 @@ const run = (s: SimulationSession, ms: number, each?: () => void) => {
 const events = (w: { events: { text: string }[] }) => w.events.map((e) => e.text).join(' | ');
 
 // ── registri ──
-check('registri: 6 dunia', WORLDS.length, 6);
+check('registri: 11 dunia', WORLDS.length, 11);
 for (const w of WORLDS) {
   for (const mid of w.missions) {
     const m = MISSIONS.find((x) => x.id === mid);
