@@ -1,10 +1,12 @@
 // Kabel jumper 3D: selang melengkung + rumah konektor dupont di tiap ujung.
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
+import gsap from 'gsap';
 import type { PinKind } from '../lab/catalog';
 import { pinWorld } from '../lab/geometry';
 import { pinOf, useLab, type Wire } from '../lab/store';
+import { consumeWireAnimated } from '../lab/wireAnim';
 import { Box, HIT, MAT, setCursor, std, type V3 } from './kit';
 
 interface End {
@@ -79,22 +81,32 @@ function buildCurve(a: End, b: End, seed: number): THREE.CubicBezierCurve3 {
   return new THREE.CubicBezierCurve3(A, c1, c2, B);
 }
 
-function Connector({ end }: { end: End }) {
+const TUBE_SEGS = 44;
+const RAD_SEGS = 8;
+const INDEX_PER_SEG = RAD_SEGS * 6;
+
+function Connector({ end, animRef }: { end: End; animRef?: RefObject<THREE.Group | null> }) {
   const quat = useMemo(() => new THREE.Quaternion().setFromUnitVectors(UP, end.d), [end]);
   if (end.kind === 'screw') {
     const p = end.p.clone().addScaledVector(end.d, -0.8);
     return (
-      <mesh position={p} quaternion={quat} material={MAT.tin}>
-        <cylinderGeometry args={[0.8, 0.8, 6.4, 8]} />
-      </mesh>
+      <group position={p} quaternion={quat}>
+        <group ref={animRef}>
+          <mesh material={MAT.tin}>
+            <cylinderGeometry args={[0.8, 0.8, 6.4, 8]} />
+          </mesh>
+        </group>
+      </group>
     );
   }
   const p = end.p.clone().addScaledVector(end.d, HOUSE[end.kind]);
   return (
     <group position={p} quaternion={quat}>
-      <Box s={[2.5, 14, 2.5]} m={MAT.plastic} />
-      <Box s={[2.52, 1.2, 2.52]} p={[0, -3.6, 0]} m={MAT.plasticMatte} cast={false} />
-      {end.kind !== 'header' && <Box s={[0.64, 5, 0.64]} p={[0, -9, 0]} m={MAT.gold} cast={false} />}
+      <group ref={animRef}>
+        <Box s={[2.5, 14, 2.5]} m={MAT.plastic} />
+        <Box s={[2.52, 1.2, 2.52]} p={[0, -3.6, 0]} m={MAT.plasticMatte} cast={false} />
+        {end.kind !== 'header' && <Box s={[0.64, 5, 0.64]} p={[0, -9, 0]} m={MAT.gold} cast={false} />}
+      </group>
     </group>
   );
 }
@@ -123,6 +135,12 @@ const WireView = memo(function WireView({ wire }: { wire: Wire }) {
   const eb = useLab(useMemo(() => endSelector(wire.b, wire.id), [wire.b, wire.id]));
   const selected = useLab((s) => s.sel?.kind === 'wire' && s.sel.id === wire.id);
   const [hot, setHot] = useState(false);
+  const [animMode] = useState(() => consumeWireAnimated(wire.id));
+  const animatedRef = useRef(false);
+  const tubeGeoRef = useRef<THREE.TubeGeometry>(null);
+  const connARef = useRef<THREE.Group>(null);
+  const connBRef = useRef<THREE.Group>(null);
+
   const built = useMemo(() => {
     const a = parseEnd(ea);
     const b = parseEnd(eb);
@@ -130,6 +148,73 @@ const WireView = memo(function WireView({ wire }: { wire: Wire }) {
     const curve = buildCurve(a, b, wireSeed(wire.id));
     return { a, b, curve };
   }, [ea, eb, wire.id]);
+
+  useLayoutEffect(() => {
+    if (!built || !animMode || animatedRef.current) return;
+    const geo = tubeGeoRef.current;
+    const connA = connARef.current;
+    const connB = connBRef.current;
+    if (!geo || !connA || !connB) return;
+    animatedRef.current = true;
+
+    const isAuto = animMode === 'auto';
+    const lift = isAuto ? 15 : 10;
+    const dConnA = isAuto ? 0.16 : 0.09;
+    const tTube = isAuto ? 0.06 : 0.03;
+    const dTube = isAuto ? 0.32 : 0.16;
+    const tConnB = isAuto ? 0.30 : 0.14;
+    const dConnB = isAuto ? 0.16 : 0.10;
+
+    geo.setDrawRange(0, 0);
+    connA.position.y = lift;
+    connA.scale.setScalar(0.55);
+    connB.position.y = lift;
+    connB.scale.setScalar(0.001);
+
+    const progress = { p: 0 };
+    const tl = gsap.timeline({
+      onComplete: () => {
+        geo.setDrawRange(0, Infinity);
+        connA.position.y = 0;
+        connA.scale.setScalar(1);
+        connB.position.y = 0;
+        connB.scale.setScalar(1);
+      },
+    });
+
+    // Fase 1: Konektor A turun & snap ke dudukan pin A
+    tl.to(connA.position, { y: 0, duration: dConnA, ease: isAuto ? 'back.out(1.6)' : 'back.out(1.4)' }, 0);
+    tl.to(connA.scale, { x: 1, y: 1, z: 1, duration: dConnA * 0.85, ease: 'power2.out' }, 0);
+
+    // Fase 2: Selang kabel melengkung tumbuh halus dari pin A ke pin B
+    tl.to(
+      progress,
+      {
+        p: 1,
+        duration: dTube,
+        ease: isAuto ? 'power2.inOut' : 'power2.out',
+        onUpdate: () => {
+          const segs = Math.min(TUBE_SEGS, Math.round(progress.p * TUBE_SEGS));
+          geo.setDrawRange(0, segs * INDEX_PER_SEG);
+        },
+      },
+      tTube,
+    );
+
+    // Fase 3: Konektor B turun & snap ke dudukan pin B
+    tl.to(connB.position, { y: 0, duration: dConnB, ease: isAuto ? 'back.out(1.8)' : 'back.out(1.6)' }, tConnB);
+    tl.to(connB.scale, { x: 1, y: 1, z: 1, duration: dConnB * 0.85, ease: 'power2.out' }, tConnB);
+
+    return () => {
+      tl.kill();
+      geo.setDrawRange(0, Infinity);
+      connA.position.y = 0;
+      connA.scale.setScalar(1);
+      connB.position.y = 0;
+      connB.scale.setScalar(1);
+    };
+  }, [built, animMode]);
+
   if (!built) return null;
   const { a, b, curve } = built;
   const ev = {
@@ -151,18 +236,18 @@ const WireView = memo(function WireView({ wire }: { wire: Wire }) {
   return (
     <group>
       <mesh material={wireMat(wire.color)} castShadow>
-        <tubeGeometry args={[curve, 44, 0.78, 8, false]} />
+        <tubeGeometry ref={tubeGeoRef} args={[curve, TUBE_SEGS, 0.78, RAD_SEGS, false]} />
       </mesh>
       <mesh material={HIT} {...ev}>
         <tubeGeometry args={[curve, 20, 2.6, 5, false]} />
       </mesh>
       {(hot || selected) && (
         <mesh material={selected ? haloSel : haloMat} renderOrder={3}>
-          <tubeGeometry args={[curve, 44, 1.5, 8, false]} />
+          <tubeGeometry args={[curve, TUBE_SEGS, 1.5, RAD_SEGS, false]} />
         </mesh>
       )}
-      <Connector end={a} />
-      <Connector end={b} />
+      <Connector end={a} animRef={connARef} />
+      <Connector end={b} animRef={connBRef} />
     </group>
   );
 });

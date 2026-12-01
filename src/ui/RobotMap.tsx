@@ -229,11 +229,11 @@ export function RobotMap() {
           Lintasan
         </button>
         </>)}
-        <button className="x" onClick={() => resetRobot()} title="Kembalikan robot ke titik awal" aria-label="Reset lintasan">
+        <button className="x" style={{ marginLeft: 'auto' }} onClick={() => resetRobot()} title="Kembalikan robot ke titik awal" aria-label="Reset lintasan">
           <IcRotate size={13} />
         </button>
       </header>
-      <canvas ref={cv} style={{ width: SIZE, height: SIZE }} />
+      <canvas ref={cv} style={{ width: '100%', height: 'auto' }} />
       <div className="robomap-info" ref={info} />
     </section>
   );

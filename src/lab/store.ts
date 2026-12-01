@@ -9,6 +9,7 @@ import { CHALLENGES, type Challenge } from './challenges';
 import type { GradeResult } from '../core/grade';
 import { resetRobot, robot } from '../sim/robot';
 import { resetDrive } from '../sim/car';
+import { clearAnimatedWires, markWireAnimated } from './wireAnim';
 
 export type CarWorld = 'track' | 'arena';
 export type CarControl = 'code' | 'manual' | 'serial';
@@ -250,11 +251,14 @@ interface LabState {
   rotatePart(id: string): void;
   setProp(id: string, key: string, value: any): void;
   clickPin(key: string): void;
-  addWire(a: string, b: string): void;
+  addWire(a: string, b: string, opts?: { recordHistory?: boolean }): string | null;
   setWireColor(id: string, color: string): void;
   removeWire(id: string): void;
   clearWires(): void;
   clearBench(): void;
+  pushHistory(): void;
+  autoWiring: boolean;
+  setAutoWiring(on: boolean): void;
   undo(): void;
   redo(): void;
   exportProject(): string;
@@ -349,6 +353,7 @@ export const useLab = create<LabState>((set, get) => ({
   frameKeys: null,
   missionsOpen: false,
   shortcutsOpen: false,
+  autoWiring: false,
   past: [],
   future: [],
   challengeId: null,
@@ -715,20 +720,37 @@ export const useLab = create<LabState>((set, get) => ({
       set({ pending: key, sel: null });
       return;
     }
-    if (s.pending !== key) get().addWire(s.pending, key);
+    if (s.pending !== key) {
+      const id = get().addWire(s.pending, key);
+      if (id) markWireAnimated(id, 'manual');
+    }
     set({ pending: null });
   },
 
-  addWire(a, b) {
+  addWire(a, b, opts) {
     const s = get();
-    if (a === b) return;
-    if (!pinOf(s.parts, a) || !pinOf(s.parts, b)) return;
-    if (s.wires.some((w) => (w.a === a && w.b === b) || (w.a === b && w.b === a))) return;
-    const past = pushPast(s);
+    if (a === b) return null;
+    if (!pinOf(s.parts, a) || !pinOf(s.parts, b)) return null;
+    if (s.wires.some((w) => (w.a === a && w.b === b) || (w.a === b && w.b === a))) return null;
     const wire: Wire = { id: `w${nextId()}`, a, b, color: wireColor(s.parts, s.wires, a, b) };
     const wires = [...s.wires, wire];
-    set({ wires, past, future: [] });
+    if (opts?.recordHistory === false) {
+      set({ wires });
+    } else {
+      const past = pushPast(s);
+      set({ wires, past, future: [] });
+    }
     persistBench(s, s.parts, s.order, wires);
+    return wire.id;
+  },
+
+  pushHistory() {
+    const s = get();
+    set({ past: pushPast(s), future: [] });
+  },
+
+  setAutoWiring(on) {
+    set({ autoWiring: on });
   },
 
   setWireColor(id, color) {
@@ -751,24 +773,27 @@ export const useLab = create<LabState>((set, get) => ({
 
   clearWires() {
     const s = get();
+    clearAnimatedWires();
     if (s.wires.length === 0) return;
     const past = pushPast(s);
-    set({ wires: [], past, future: [], sel: null, pending: null, flash: [] });
+    set({ wires: [], past, future: [], sel: null, pending: null, flash: [], autoWiring: false });
     persistBench(s, s.parts, s.order, []);
   },
 
   clearBench() {
     const s = get();
+    clearAnimatedWires();
     const past = pushPast(s);
     const parts: Record<string, PartInst> = {};
     for (const id of s.order) if (s.parts[id] && isMcu(s.parts[id].type)) parts[id] = s.parts[id];
     const order = Object.keys(parts);
-    set({ parts, order, wires: [], past, future: [], running: false, sel: null, pending: null, hover: null, flash: [] });
+    set({ parts, order, wires: [], past, future: [], running: false, sel: null, pending: null, hover: null, flash: [], autoWiring: false });
     persistBench(s, parts, order, []);
   },
 
   undo() {
     const s = get();
+    clearAnimatedWires();
     if (s.past.length === 0) return;
     const prev = s.past[s.past.length - 1];
     const cur = cloneSnap({ parts: s.parts, order: s.order, wires: s.wires });
@@ -782,12 +807,14 @@ export const useLab = create<LabState>((set, get) => ({
       pending: null,
       hover: null,
       flash: [],
+      autoWiring: false,
     });
     persistBench(s, prev.parts, prev.order, prev.wires);
   },
 
   redo() {
     const s = get();
+    clearAnimatedWires();
     if (s.future.length === 0) return;
     const next = s.future[0];
     const cur = cloneSnap({ parts: s.parts, order: s.order, wires: s.wires });
@@ -801,6 +828,7 @@ export const useLab = create<LabState>((set, get) => ({
       pending: null,
       hover: null,
       flash: [],
+      autoWiring: false,
     });
     persistBench(s, next.parts, next.order, next.wires);
   },

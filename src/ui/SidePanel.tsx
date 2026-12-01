@@ -29,7 +29,9 @@ function StepsTab() {
   const customMission = useLab((s) => s.customMission);
   const parts = useLab((s) => s.parts);
   const done = useLab((s) => s.stepsDone);
+  const autoWiring = useLab((s) => s.autoWiring);
   const running = useLab((s) => s.running);
+  const stepsListRef = useRef<HTMLOListElement>(null);
   const inChallenge = useLab((s) => !!s.challengeId);
   const isRobot = useLab((s) => s.order.filter((id) => s.parts[id]?.type === 'motor').length >= 2);
   const carOn = useLab((s) => s.car.on);
@@ -48,6 +50,12 @@ function StepsTab() {
   const nDone = done.filter(Boolean).length;
   const current = done.indexOf(false);
   const allDone = total > 0 && nDone === total;
+
+  useEffect(() => {
+    if (!autoWiring || !stepsListRef.current) return;
+    const el = stepsListRef.current.querySelector('li.cur');
+    el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [autoWiring, current]);
 
   return (
     <div className="steps scroll">
@@ -71,11 +79,16 @@ function StepsTab() {
             <span>Rangkaian</span>
             <span className="sec-count">{nDone}/{total}</span>
             <span className="bar"><i style={{ width: `${(nDone / total) * 100}%` }} /></span>
-            <button className="link" onClick={autoWire} disabled={allDone} title="Pasang semua kabel yang tersisa">
-              <IcWand size={13} /> otomatis
+            <button
+              className={`link ${autoWiring ? 'is-running' : ''}`}
+              onClick={autoWire}
+              disabled={allDone && !autoWiring}
+              title={autoWiring ? 'Hentikan rangkai otomatis' : 'Pasang semua kabel yang tersisa'}
+            >
+              <IcWand size={13} /> {autoWiring ? 'berhenti' : 'otomatis'}
             </button>
           </div>
-          <ol className="wire-steps">
+          <ol className="wire-steps" ref={stepsListRef}>
             {m.wires.map((w, i) => {
               const a = endLabel(parts, w.a);
               const b = endLabel(parts, w.b);
@@ -350,29 +363,52 @@ function parsePlotLines(log: { kind: string; text: string }[]): number[][] {
 function PlotterTab() {
   const log = useLab((s) => s.log);
   const running = useLab((s) => s.running);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const cvRef = useRef<HTMLCanvasElement>(null);
+  const [box, setBox] = useState({ w: 360, h: 240 });
   const rows = parsePlotLines(log);
   const latest = rows[rows.length - 1] ?? [];
   const channels = Math.max(1, ...rows.map((r) => r.length));
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const sync = () => {
+      const w = Math.max(120, Math.round(wrap.clientWidth));
+      const h = Math.max(120, Math.round(wrap.clientHeight));
+      setBox((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     const cv = cvRef.current;
     if (!cv) return;
     const g = cv.getContext('2d');
     if (!g) return;
-    const W = cv.width;
-    const H = cv.height;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = box.w;
+    const H = box.h;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+      cv.width = Math.round(W * dpr);
+      cv.height = Math.round(H * dpr);
+    }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
     g.fillStyle = '#fffaf0';
     g.fillRect(0, 0, W, H);
 
     g.strokeStyle = 'rgba(29, 35, 80, 0.08)';
     g.lineWidth = 1;
-    for (let x = 0; x < W; x += 32) {
-      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
+    for (let x = 0; x < W; x += 28) {
+      g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); g.stroke();
     }
-    for (let y = 0; y < H; y += 32) {
-      g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke();
+    for (let y = 0; y < H; y += 28) {
+      g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(W, y + 0.5); g.stroke();
     }
 
     if (rows.length < 2) return;
@@ -395,9 +431,22 @@ function PlotterTab() {
     }
 
     const padX = 12;
-    const padY = 14;
+    const padY = 20;
     const gw = W - padX * 2;
     const gh = H - padY * 2;
+    if (lo < 0 && hi > 0) {
+      const zy = padY + (1 - (0 - lo) / (hi - lo)) * gh;
+      g.strokeStyle = 'rgba(29, 35, 80, 0.18)';
+      g.setLineDash([4, 4]);
+      g.beginPath();
+      g.moveTo(padX, zy);
+      g.lineTo(W - padX, zy);
+      g.stroke();
+      g.setLineDash([]);
+    }
+
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
     for (let ch = 0; ch < channels; ch++) {
       g.strokeStyle = PLOT_COLORS[ch % PLOT_COLORS.length];
       g.lineWidth = 2.2;
@@ -413,11 +462,11 @@ function PlotterTab() {
       }
       g.stroke();
     }
-    g.fillStyle = 'rgba(29, 35, 80, 0.65)';
+    g.fillStyle = 'rgba(29, 35, 80, 0.72)';
     g.font = '600 11px "JetBrains Mono", monospace';
-    g.fillText(hi.toFixed(1), 6, 12);
-    g.fillText(lo.toFixed(1), 6, H - 5);
-  }, [rows, channels]);
+    g.fillText(hi.toFixed(1), 8, 14);
+    g.fillText(lo.toFixed(1), 8, H - 6);
+  }, [rows, channels, box]);
 
   return (
     <div className="plotter-tab">
@@ -428,8 +477,8 @@ function PlotterTab() {
           <IcTrash size={13} /> Bersihkan
         </button>
       </div>
-      <div className="plotter-wrap">
-        <canvas ref={cvRef} width={360} height={240} />
+      <div className="plotter-wrap" ref={wrapRef}>
+        <canvas ref={cvRef} />
         {rows.length < 2 && (
           <div className="plotter-empty">
             Angka dari <code>Serial.println()</code> akan diplot otomatis di sini saat simulasi berjalan.

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { fmtClock } from '../lab/labels';
 import { autoWire } from '../lab/steps';
 import { challengeById, getActiveMission, useLab } from '../lab/store';
@@ -39,12 +39,31 @@ export function TopBar() {
   const sound = useLab((s) => s.sound);
   const light = useLab((s) => s.light);
   const canAuto = useLab((s) => s.stepsDone.some((d) => !d));
+  const autoWiring = useLab((s) => s.autoWiring);
   const hasWires = useLab((s) => s.wires.length > 0);
   const canUndo = useLab((s) => s.past.length > 0);
   const canRedo = useLab((s) => s.future.length > 0);
   const hasEsp = useLab((s) => s.order.some((id) => s.parts[id]?.type === 'esp32'));
   const phoneOpen = useLab((s) => s.phoneOpen);
+  const [lightOpen, setLightOpen] = useState(false);
+  const lightRef = useRef<HTMLDivElement>(null);
   const st = useLab.getState;
+
+  useEffect(() => {
+    if (!lightOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (lightRef.current && !lightRef.current.contains(e.target as Node)) setLightOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [lightOpen]);
   const challengeId = useLab((s) => s.challengeId);
   const m = getActiveMission({ missionId, customMission });
   const ch = challengeById(challengeId);
@@ -99,9 +118,14 @@ export function TopBar() {
             <span>Unggah ulang</span>
           </button>
         )}
-        <button className="btn btn-auto" disabled={!canAuto} onClick={autoWire} title="Pasang semua kabel misi secara otomatis">
+        <button
+          className={`btn btn-auto ${autoWiring ? 'is-running' : ''}`}
+          disabled={!canAuto && !autoWiring}
+          onClick={autoWire}
+          title={autoWiring ? 'Klik untuk menghentikan rangkai otomatis' : 'Pasang semua kabel misi secara otomatis'}
+        >
           <IcWand size={15} />
-          <span>Rangkai otomatis</span>
+          <span>{autoWiring ? 'Merangkai…' : 'Rangkai otomatis'}</span>
         </button>
         <button className="btn btn-clear" disabled={!hasWires} onClick={() => st().clearWires()} title="Lepas semua kabel">
           <IcCut size={15} />
@@ -143,18 +167,37 @@ export function TopBar() {
         <button className="btn btn-icon" onClick={() => st().setShortcutsOpen(true)} title="Pintasan keyboard (?)" aria-label="Pintasan keyboard">
           <b>?</b>
         </button>
-        <label className="light" title="Lampu ruang — memengaruhi sensor cahaya (LDR)">
-          <IcMoon size={14} />
-          <input
-            type="range"
-            min={3}
-            max={100}
-            value={Math.round(light * 100)}
-            onChange={(e) => st().setLight(+e.target.value / 100)}
-            aria-label="Lampu ruang"
-          />
-          <IcSun size={15} />
-        </label>
+        <div className="light-wrap" ref={lightRef}>
+          <button
+            className={`btn btn-icon ${lightOpen ? 'is-on' : ''}`}
+            onClick={() => setLightOpen((v) => !v)}
+            title="Lampu ruang — memengaruhi sensor cahaya (LDR)"
+            aria-label="Atur lampu ruang"
+            aria-expanded={lightOpen}
+          >
+            {light >= 0.45 ? <IcSun size={15} /> : <IcMoon size={15} />}
+          </button>
+          {lightOpen && (
+            <div className="light-pop" role="dialog" aria-label="Lampu ruang">
+              <div className="light-pop-head">
+                <span>Lampu ruang</span>
+                <b>{Math.round(light * 100)}%</b>
+              </div>
+              <div className="light-pop-row">
+                <IcMoon size={14} />
+                <input
+                  type="range"
+                  min={3}
+                  max={100}
+                  value={Math.round(light * 100)}
+                  onChange={(e) => st().setLight(+e.target.value / 100)}
+                  aria-label="Lampu ruang"
+                />
+                <IcSun size={14} />
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

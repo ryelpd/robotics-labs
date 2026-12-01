@@ -181,9 +181,11 @@ export function RainModule({ part }: { part: PartInst }) {
       <Box s={[4, 1.4, 5]} p={[-20, TOP + 0.7, 0]} m={m.chip} />
       <Box s={[1.2, 0.7, 1.2]} p={[-20, TOP + 0.35, -7]} m={m.pwr} cast={false} />
       <Box s={[1.2, 0.7, 1.2]} p={[-20, TOP + 0.35, 7]} m={m.alarm} cast={false} />
-      {/* kabel dua jalur ke pelat */}
-      <Box s={[6, 1, 1]} p={[-14, TOP - 0.5, -1.2]} m={MAT.wireBrown} />
-      <Box s={[6, 1, 1]} p={[-14, TOP - 0.5, 1.2]} m={MAT.wireBlack} />
+      {/* konektor & kabel dua jalur ke pelat */}
+      <Box s={[2.4, 2.2, 4.8]} p={[-18.2, TOP + 1.1, 0]} m={MAT.plastic} />
+      <Box s={[10.4, 1.0, 1.0]} p={[-12.5, TOP + 0.5, -1.2]} m={MAT.wireBrown} />
+      <Box s={[10.4, 1.0, 1.0]} p={[-12.5, TOP + 0.5, 1.2]} m={MAT.wireBlack} />
+      <Box s={[2.4, 2.2, 4.8]} p={[-6.8, TOP + 1.1, 0]} m={MAT.plastic} />
       {/* pelat sensor hujan */}
       <Box s={[44, MOD.thick, 30]} p={[14, PCB_Y, 0]} m={plate} />
       {DROPS.map((d, i) => (
@@ -285,13 +287,18 @@ export function Hx711Module({ part }: { part: PartInst }) {
       <Box s={[14, MOD.thick, 24]} p={[-31, PCB_Y, 0]} m={pcb} />
       <MaleHeader pins={def.pins} />
       <Box s={[4, 1.2, 6]} p={[-27.5, TOP + 0.6, 0]} m={m.chip} />
-      {/* kabel 4 warna ke load cell */}
+      {/* konektor & kabel 4 warna penuh dari PCB HX711 ke batang load cell */}
+      <Box s={[2.2, 2.0, 6.8]} p={[-24.2, TOP + 0.8, 0]} m={MAT.plastic} />
       {[MAT.wireRed, MAT.wireBlack, MAT.white, MAT.wireOrange].map((mm, i) => (
-        <Box key={i} s={[8, 0.9, 0.9]} p={[-20, 1.2, -2.4 + i * 1.6]} m={mm} />
+        <Box key={i} s={[25.5, 0.95, 0.95]} p={[-11.5, 2.2, -2.4 + i * 1.6]} m={mm} />
       ))}
-      {/* alas + batang load cell aluminium */}
+      {/* alas + batang load cell aluminium + baut pengikat */}
       <Box s={[54, 3, 30]} p={[22, 1.5, 0]} m={m.base} />
       <Box s={[40, 9, 9]} p={[20, 7.5, 0]} m={m.alu} />
+      <Box s={[4.2, 2.6, 6.6]} p={[0.4, 3.8, 0]} m={m.base} />
+      {[3, 8].map((bx) => (
+        <Cyl key={bx} r={1.5} h={0.8} p={[bx, 12.2, 0]} m={MAT.silver} seg={16} />
+      ))}
       {/* wadah timbangan */}
       <Cyl r={19} h={2} p={[24, 13, 0]} m={m.bowl} seg={40} />
       <Cyl r={19} r2={17} h={5} p={[24, 16.5, 0]} m={m.bowl} seg={40} open />
@@ -305,18 +312,40 @@ export function Hx711Module({ part }: { part: PartInst }) {
 // ───────── Stepper 28BYJ-48 + driver ULN2003 ─────────
 export function StepperModule({ part }: { part: PartInst }) {
   const def = CATALOG.stepper;
-  const pcb = usePcb('uln2003', 32, 34, '#0f6b3a', '#0b4a29', [
+  const pcb = usePcb('uln2003-v2', 32, 34, '#0f6b3a', '#0b4a29', [
     ...pinLabels('stepper', 2.1, 0.95, 14),
-    { t: 'ULN2003', x: 4, z: 14.5, s: 1.0, align: 'center', a: 0.85 },
-    { t: 'A B C D', x: 7, z: -13.5, s: 0.9, align: 'center', a: 0.85 },
-  ], headerOutline('stepper', 14));
+    { t: 'ULN2003', x: 1, z: 14.2, s: 1.05, align: 'center', a: 0.9 },
+    { t: 'A  B  C  D', x: 9.5, z: -13.6, s: 0.95, align: 'center', a: 0.9 },
+    { t: '5-12V', x: 10.5, z: 14.2, s: 0.8, align: 'center', a: 0.8 },
+  ], (g, S, cx, cz) => {
+    headerOutline('stepper', 14)(g, S, cx, cz);
+    // lubang baut sudut PCB
+    g.fillStyle = '#072a18';
+    g.strokeStyle = '#d4af37';
+    g.lineWidth = 0.6 * S;
+    for (const [hx, hz] of [[-13.5, -14.5], [13.5, -14.5], [-13.5, 14.5], [13.5, 14.5]]) {
+      g.beginPath();
+      g.arc(cx(hx), cz(hz), 1.15 * S, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+    }
+    // outline soket IC ULN2003
+    g.strokeStyle = 'rgba(255,255,255,0.55)';
+    g.lineWidth = 0.55 * S;
+    g.strokeRect(cx(-3.5), cz(-7.5), 7 * S, 15 * S);
+  });
   const m = useMats(() => ({
-    chip: std('#18191b', 0.4),
-    conn: std('#f3f1ea', 0.5),
-    motor: std('#c9ced6', 0.32, 0.85),
-    cap: std('#2b6fd6', 0.4),
-    shaft: std('#e9b949', 0.3, 0.9),
-    pointer: std('#ff7a1a', 0.45),
+    chip: std('#18191b', 0.38),
+    conn: std('#f3f1ea', 0.45),
+    connSlot: std('#d8d5cc', 0.6),
+    motor: std('#cfd4dc', 0.28, 0.88),
+    motorRim: std('#aeb6c2', 0.35, 0.82),
+    hole: std('#1a202c', 0.7),
+    cap: std('#2563eb', 0.38),
+    boss: std('#d4af37', 0.28, 0.88),
+    shaft: std('#e2e8f0', 0.22, 0.95),
+    pointer: std('#ff7a1a', 0.4),
+    pointerHub: std('#e05a00', 0.35),
     ...Object.fromEntries(
       [0, 1, 2, 3].map((i) => [
         `led${i}`,
@@ -335,25 +364,62 @@ export function StepperModule({ part }: { part: PartInst }) {
 
   return (
     <group>
+      {/* papan driver ULN2003 */}
       <Box s={[32, MOD.thick, 34]} p={[-14, PCB_Y, 0]} m={pcb} />
       <MaleHeader pins={def.pins} />
-      <Box s={[6, 2, 14]} p={[-12, TOP + 1, 2]} m={m.chip} />
+      {/* IC ULN2003 DIP-16 + kaki IC */}
+      <Box s={[6.2, 2.2, 14.4]} p={[-14, TOP + 1.1, 0]} m={m.chip} />
+      {Array.from({ length: 8 }, (_, i) => {
+        const z = -6.0 + i * 1.71;
+        return (
+          <group key={i}>
+            <Box s={[1.1, 0.7, 0.55]} p={[-17.4, TOP + 0.35, z]} m={MAT.silver} cast={false} />
+            <Box s={[1.1, 0.7, 0.55]} p={[-10.6, TOP + 0.35, z]} m={MAT.silver} cast={false} />
+          </group>
+        );
+      })}
+      {/* 4 LED indikator kumparan A B C D */}
       {[0, 1, 2, 3].map((i) => (
-        <Box key={i} s={[1.3, 0.8, 1.3]} p={[-0.5 + i * 3, TOP + 0.4, -10]} m={m[`led${i}`]} cast={false} />
+        <group key={i} position={[-9 + i * 3, TOP, -10.5]}>
+          <Box s={[1.5, 0.85, 1.5]} p={[0, 0.42, 0]} m={m[`led${i}`]} cast={false} />
+          <Box s={[1.6, 0.5, 0.9]} p={[0, 0.25, 2.2]} m={m.chip} cast={false} />
+        </group>
       ))}
-      <Box s={[5, 5, 10]} p={[-1, TOP + 2.5, 8]} m={m.conn} />
-      {/* kabel pelangi 5 jalur ke motor */}
+      {/* konektor XH-5P putih + 5 pin di dalam */}
+      <group position={[-0.6, TOP, 0]}>
+        <Box s={[4.6, 4.8, 11.4]} p={[0, 2.4, 0]} m={m.conn} />
+        <Box s={[1.6, 3.6, 9.6]} p={[1.6, 2.5, 0]} m={m.connSlot} cast={false} />
+        {[-3.2, -1.6, 0, 1.6, 3.2].map((pz, i) => (
+          <Box key={i} s={[1.4, 0.5, 0.5]} p={[1.6, 2.5, pz]} m={MAT.silver} cast={false} />
+        ))}
+      </group>
+      {/* kabel pelangi 5 jalur lurus rapi dari konektor JST ke tutup biru motor */}
       {[MAT.wireRed, MAT.wireOrange, MAT.yellow, MAT.blueTerm, MAT.wireBrown].map((mm, i) => (
-        <Box key={i} s={[12, 0.9, 0.9]} p={[7, 3, 5.5 + i * 1.2]} m={mm} />
+        <Box key={i} s={[11.6, 1.0, 1.0]} p={[6.6, TOP + 2.3, -3.2 + i * 1.6]} m={mm} />
       ))}
       {/* motor 28BYJ-48 */}
       <group position={[26, 0, 0]}>
-        <Cyl r={14} h={19} p={[0, 9.5, 0]} m={m.motor} seg={40} />
-        <Box s={[35, 1, 7]} p={[0, 18.6, 0]} m={m.motor} />
-        <Box s={[9, 10, 14]} p={[-15, 6, 0]} m={m.cap} />
-        <group ref={rotor} position={[0, 19, 4]}>
-          <Cyl r={2.5} h={2} p={[0, 0.8, 0]} m={m.shaft} seg={16} />
-          <Box s={[2, 1.2, 12]} p={[0, 2.4, -5]} m={m.pointer} />
+        {/* bodi silinder aluminium + cincin bibir atas */}
+        <Cyl r={14} h={18.8} p={[0, 9.4, 0]} m={m.motor} seg={40} />
+        <Cyl r={13.2} h={0.5} p={[0, 18.95, 0]} m={m.motorRim} seg={36} cast={false} />
+        {/* kuping dudukan baut kiri-kanan berlubang */}
+        <Box s={[35, 1.0, 7]} p={[0, 18.4, 0]} m={m.motor} />
+        {[-17.5, 17.5].map((ex) => (
+          <group key={ex} position={[ex, 18.4, 0]}>
+            <Cyl r={3.5} h={1.0} p={[0, 0, 0]} m={m.motor} seg={20} />
+            <Cyl r={1.6} h={1.15} p={[0, 0, 0]} m={m.hole} seg={16} cast={false} />
+          </group>
+        ))}
+        {/* tutup plastik biru pelindung kabel */}
+        <Box s={[7.4, 9.6, 12.6]} p={[-14.2, 5.2, 0]} m={m.cap} />
+        <Box s={[5.0, 2.0, 10.8]} p={[-13.0, 10.6, 0]} m={m.cap} />
+        {/* dudukan poros offset (khas 28BYJ-48) */}
+        <Cyl r={4.5} h={1.4} p={[0, 19.6, 4]} m={m.boss} seg={24} />
+        {/* poros & jarum penunjuk putaran */}
+        <group ref={rotor} position={[0, 20.2, 4]}>
+          <Cyl r={2.3} h={3.2} p={[0, 1.4, 0]} m={m.shaft} seg={20} />
+          <Cyl r={3.1} h={1.2} p={[0, 3.0, 0]} m={m.pointerHub} seg={20} />
+          <Box s={[2.1, 1.1, 11.5]} p={[0, 3.2, -4.8]} m={m.pointer} />
         </group>
       </group>
     </group>

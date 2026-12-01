@@ -1,9 +1,11 @@
 // Panduan pengkabelan misi: status tiap langkah, pin yang disarankan, pasang otomatis.
+import gsap from 'gsap';
 import { buildNets } from '../sim/circuit';
 import { pinsByLabel, pinKey } from './catalog';
 import { pinWorld } from './geometry';
 import { type Mission } from './missions';
 import { getActiveMission, pinOf, splitKey, useLab, type PartInst, type Wire } from './store';
+import { clearAnimatedWires, markWireAnimated, prefersReducedMotion } from './wireAnim';
 
 /** langkah mana saja yang sudah tersambung (lewat jalur kabel apa pun) */
 export function stepStatus(mission: Mission, parts: Record<string, PartInst>, wires: Wire[]): boolean[] {
@@ -51,23 +53,70 @@ export function stepPins(mission: Mission, index: number, parts: Record<string, 
   return [resolveEnd(w.a, w.b, parts, wires), resolveEnd(w.b, w.a, parts, wires)];
 }
 
-let autoTimer: ReturnType<typeof setTimeout> | null = null;
+let autoCall: gsap.core.Tween | null = null;
+let finishCall: gsap.core.Tween | null = null;
 
-/** pasang semua kabel yang belum ada, satu per satu */
+/** hentikan proses rangkai otomatis yang sedang berjalan */
+export function cancelAutoWire() {
+  if (autoCall) {
+    autoCall.kill();
+    autoCall = null;
+  }
+  if (finishCall) {
+    finishCall.kill();
+    finishCall = null;
+  }
+  if (useLab.getState().autoWiring) useLab.getState().setAutoWiring(false);
+}
+
+/** pasang semua kabel yang belum ada, satu per satu dengan animasi GSAP bertahap */
 export function autoWire() {
-  if (autoTimer) return;
-  const startMission = useLab.getState().missionId;
+  // Klik lagi saat sedang merangkai → hentikan bersih
+  if (autoCall || finishCall || useLab.getState().autoWiring) {
+    cancelAutoWire();
+    return;
+  }
+  const initial = useLab.getState();
+  const startMission = initial.missionId;
+  const startCustom = initial.customMission;
+  const m0 = getActiveMission(initial);
+  const done0 = stepStatus(m0, initial.parts, initial.wires);
+  if (done0.every(Boolean)) return;
+
+  // Simpan 1 snapshot Undo untuk keseluruhan sesi rangkai otomatis
+  initial.pushHistory();
+  initial.setPending(null);
+  initial.setAutoWiring(true);
+
+  const reduced = prefersReducedMotion();
+  const staggerSec = reduced ? 0.04 : 0.18;
+  const tailSec = reduced ? 0.05 : 0.44;
   const tried = new Set<number>();
   let attempts = 0;
+
+  const stopClean = () => {
+    autoCall = null;
+    finishCall = gsap.delayedCall(tailSec, () => {
+      finishCall = null;
+      if (useLab.getState().autoWiring) useLab.getState().setAutoWiring(false);
+    });
+  };
+
   const tick = () => {
-    autoTimer = null;
+    autoCall = null;
     const s = useLab.getState();
-    if (s.missionId !== startMission) return;
+    if (!s.autoWiring || s.missionId !== startMission || s.customMission !== startCustom) {
+      cancelAutoWire();
+      return;
+    }
     const m = getActiveMission(s);
     const done = stepStatus(m, s.parts, s.wires);
     // langkah yang pinnya tidak ada dilewati (bukan menghentikan seluruh proses);
     // langkah lain boleh dicoba ulang — pin rel breadboard bisa perlu titik lain
-    if (++attempts > m.wires.length * 3) return;
+    if (++attempts > m.wires.length * 3) {
+      stopClean();
+      return;
+    }
     let i = -1;
     let pins: [string, string] | null = null;
     for (let k = 0; k < done.length; k++) {
@@ -80,20 +129,22 @@ export function autoWire() {
       }
       tried.add(k);
     }
-    if (i < 0 || !pins) return;
+    if (i < 0 || !pins) {
+      stopClean();
+      return;
+    }
     s.setPending(null);
-    s.addWire(pins[0], pins[1]);
-    autoTimer = setTimeout(tick, 170);
+    const id = s.addWire(pins[0], pins[1], { recordHistory: false });
+    if (id) markWireAnimated(id, 'auto');
+    autoCall = gsap.delayedCall(staggerSec, tick);
   };
   tick();
 }
 
 /** pasang semua kabel misi yang belum ada secara langsung (sinkron) */
 export function autoWireInstant() {
-  if (autoTimer) {
-    clearTimeout(autoTimer);
-    autoTimer = null;
-  }
+  cancelAutoWire();
+  clearAnimatedWires();
   let s = useLab.getState();
   const m = getActiveMission(s);
   // langkah dengan pin tak dikenal dilewati; langkah lain boleh dicoba ulang (pin rel breadboard
@@ -131,6 +182,9 @@ export function initGuide(): () => void {
   };
   compute();
   return useLab.subscribe((s, p) => {
+    if (s.missionId !== p.missionId || s.customMission !== p.customMission || (!s.autoWiring && p.autoWiring)) {
+      cancelAutoWire();
+    }
     if (s.wires !== p.wires || s.parts !== p.parts || s.missionId !== p.missionId || s.customMission !== p.customMission) compute();
   });
 }
