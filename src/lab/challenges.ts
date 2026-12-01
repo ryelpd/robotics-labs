@@ -54,6 +54,19 @@ const UKUR_JARAK = `long ukurJarak() {
   return durasi * 0.0343 / 2;
 }`;
 
+/** hari uji tantangan NTP: Kamis 1 Jan 2026 00:00:00 UTC */
+const HARI_UJI = 1767225600;
+const WIB = 7 * 3600;
+/** detik epoch UTC untuk jam WIB tertentu pada hari uji */
+const jamWib = (h: number, m: number, s: number) => HARI_UJI + h * 3600 + m * 60 + s - WIB;
+/** 'HH:MM:SS' dari detik sejak tengah malam */
+const hms = (sec: number) => {
+  if (!Number.isFinite(sec)) return '—';
+  const d = ((Math.round(sec) % 86400) + 86400) % 86400;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(Math.floor(d / 3600))}:${p(Math.floor(d / 60) % 60)}:${p(d % 60)}`;
+};
+
 export const CHALLENGES: Challenge[] = [
   // ───────────────────────── T1 ─────────────────────────
   {
@@ -691,6 +704,406 @@ void loop() {
       const after = tx.slice(before).map((x) => parse(x.payload));
       const okNew = after.some((o) => o && Math.abs(Number(o.suhu) - 33) <= 1);
       t.check('ikut', okNew, 'Setelah suhu berubah ke 33 °C, kiriman berikutnya tidak memuat suhu baru.', 'suhu baru terkirim');
+    },
+  },
+  // ───────────────────────── T10 ─────────────────────────
+  {
+    id: 'sensor-tidur-nyenyak',
+    no: 'T10',
+    level: 'Lanjut',
+    minutes: 12,
+    title: 'Sensor hemat baterai',
+    tagline: 'Bangun tiap 5 detik, catat suhu & nomor boot, lalu deep sleep lagi — tombol bisa membangunkan lebih cepat.',
+    brief:
+      'Setiap kali ESP32 bangun: tambah penghitung boot yang bertahan saat tidur (RTC_DATA_ATTR), baca suhu DHT11 di GPIO4, cetak "Boot ke-N: suhu X C" ke Serial, lalu deep sleep 5 detik. Tombol di GPIO33 (HIGH saat ditekan) harus bisa membangunkan ESP32 lebih cepat. Jangan memakai delay() untuk menunggu — ESP32 harus benar-benar tidur.',
+    mission: 'sensor-hemat-baterai',
+    starterCode: `// Tantangan T10 — Sensor hemat baterai
+#include <DHT.h>
+
+DHT dht(4, DHT11);
+
+void setup() {
+  Serial.begin(115200);
+  dht.begin();
+  // 1. tambah penghitung boot (harus selamat saat deep sleep)
+  // 2. baca suhu, cetak "Boot ke-N: suhu X C"
+  // 3. atur sumber bangun (timer 5 detik + tombol GPIO33), lalu tidur
+}
+
+void loop() {
+  // setelah deep sleep ESP32 mulai lagi dari setup()
+}
+`,
+    solution: `#include <DHT.h>
+#define DETIK_TIDUR 5
+DHT dht(4, DHT11);
+RTC_DATA_ATTR int bootKe = 0;
+void setup() {
+  Serial.begin(115200);
+  dht.begin();
+  bootKe++;
+  float suhu = dht.readTemperature();
+  Serial.print("Boot ke-");
+  Serial.print(bootKe);
+  Serial.print(": suhu ");
+  Serial.print(suhu, 1);
+  Serial.println(" C");
+  esp_sleep_enable_timer_wakeup(DETIK_TIDUR * 1000000ULL);
+  esp_sleep_enable_ext0_wakeup(GPIO_NUM_33, 1);
+  esp_deep_sleep_start();
+}
+void loop() {}
+`,
+    criteria: [
+      { id: 'tidur', label: 'Benar-benar deep sleep (bukan delay)', points: 2, hint: 'Akhiri setup() dengan esp_deep_sleep_start(); delay() tetap memakan baterai penuh.' },
+      { id: 'interval', label: 'Tidur 5 detik (±10%)', points: 2, hint: 'Timer bangun dalam mikrodetik: esp_sleep_enable_timer_wakeup(5 * 1000000ULL).' },
+      { id: 'hitung', label: 'Nomor boot bertambah 1, 2, 3, …', points: 2, hint: 'Variabel biasa terhapus saat deep sleep — tulis RTC_DATA_ATTR int bootKe = 0; lalu bootKe++ di setup().' },
+      { id: 'suhu', label: 'Suhu terbaru tercetak tiap bangun', points: 1, hint: 'Baca dht.readTemperature() setiap bangun dan cetak "Boot ke-N: suhu X C".' },
+      { id: 'tombol', label: 'Tombol GPIO33 bisa membangunkan', points: 2, hint: 'Sebelum tidur panggil esp_sleep_enable_ext0_wakeup(GPIO_NUM_33, 1) — 1 karena tombol bernilai HIGH saat ditekan.' },
+    ],
+    grade(t) {
+      // tiap masa tidur dicatat sekali: lama tidur terjadwal & sumber bangun ext0 yang aktif
+      const naps: { ms: number; ext0: { pin: number; level: number } | null }[] = [];
+      let lastBoots = t.esp32().boots;
+      let napOpen = false;
+      const tidur = (x: Tester) => {
+        const e = x.esp32();
+        if (e.boots !== lastBoots) napOpen = false;
+        lastBoots = e.boots;
+        if (e.sleeping && !napOpen) {
+          naps.push({ ms: e.napMs, ext0: e.ext0 });
+          napOpen = true;
+        }
+        return e.sleeping ? 1 : 0;
+      };
+      t.set('tombol', 'pressed', false);
+      t.set('dht', 'temp', 27);
+      t.set('dht', 'hum', 70);
+      const s1 = t.sample(12000, tidur, 10);
+      const cut = t.serial().length;
+      t.set('dht', 'temp', 31);
+      const s2 = t.sample(10000, tidur, 10);
+      const s = [...s1, ...s2];
+      const boots = t.esp32().boots;
+
+      const asleep = onFraction(s);
+      t.check(
+        'tidur',
+        naps.length >= 2 && boots >= 3 && asleep >= 0.7,
+        naps.length ? `ESP32 tidur ${Math.round(asleep * 100)}% waktu dan menyala ${boots} kali dalam 22 detik.` : 'ESP32 tidak pernah masuk deep sleep dalam 22 detik.',
+        `tidur ${Math.round(asleep * 100)}% waktu, ${boots} kali bangun`,
+      );
+      const nap = median(naps.map((n) => n.ms));
+      t.check(
+        'interval',
+        naps.length >= 1 && Math.abs(nap - 5000) <= 500,
+        !naps.length ? 'ESP32 tidak pernah tidur.' : Number.isFinite(nap) ? `Lama tidur ${fmt(nap)} — seharusnya 5000 ms.` : 'ESP32 tidur tanpa timer bangun.',
+        `tidur ${fmt(nap)}`,
+      );
+
+      const rows = (text: string) =>
+        text
+          .split('\n')
+          .map((l) => ({ boot: /boot\D{0,6}?(\d+)/i.exec(l), suhu: /suhu\D{0,4}?(-?\d+(?:\.\d+)?)/i.exec(l) }))
+          .filter((r) => r.boot)
+          .map((r) => ({ boot: Number(r.boot![1]), suhu: r.suhu ? Number(r.suhu[1]) : NaN }));
+      const all = rows(t.serial());
+      const nums = all.map((r) => r.boot);
+      const naik = nums.length >= 3 && nums[0] === 1 && nums.every((n, i) => i === 0 || n === nums[i - 1] + 1);
+      t.check('hitung', naik, nums.length ? `Nomor boot tercetak: ${nums.slice(0, 8).join(', ')}.` : 'Serial tidak mencetak "Boot ke-N".', `boot ${nums.join(', ')}`);
+
+      const before = rows(t.serial().slice(0, cut));
+      const after = rows(t.serial().slice(cut));
+      const okSuhu = before.some((r) => Math.abs(r.suhu - 27) <= 0.6) && after.some((r) => Math.abs(r.suhu - 31) <= 0.6);
+      const lastSuhu = (after.length ? after : before).slice(-1)[0]?.suhu;
+      t.check('suhu', okSuhu, `Setelah suhu diubah ke 31 °C, suhu tercetak ${Number.isFinite(lastSuhu) ? lastSuhu : '—'}.`, '27 → 31 °C');
+
+      // tombol: setiap kali tidur, GPIO33 = HIGH harus terpasang sebagai sumber bangun ext0
+      // (diperiksa dari sumber bangun yang aktif — menekan tombol sungguhan saat sketsa langsung
+      // tidur lagi belum aman di simulator)
+      const armed = naps.filter((n) => n.ext0?.pin === 33 && n.ext0.level === 1).length;
+      const wrong = naps.find((n) => n.ext0 && !(n.ext0.pin === 33 && n.ext0.level === 1))?.ext0;
+      t.check(
+        'tombol',
+        naps.length >= 1 && armed === naps.length,
+        !naps.length
+          ? 'ESP32 tidak pernah tidur, jadi tombol tidak bisa membangunkannya.'
+          : wrong
+            ? `Sumber bangun ext0 di GPIO${wrong.pin} level ${wrong.level ? 'HIGH' : 'LOW'} — seharusnya GPIO33 level HIGH (1).`
+            : `Tombol GPIO33 hanya disiapkan membangunkan pada ${armed} dari ${naps.length} kali tidur.`,
+        'GPIO33 HIGH membangunkan',
+      );
+    },
+  },
+  // ───────────────────────── T11 ─────────────────────────
+  {
+    id: 'lampu-sentuh-pintar',
+    no: 'T11',
+    level: 'Menengah',
+    minutes: 12,
+    title: 'Lampu sentuh pintar',
+    tagline: 'Sentuh pelat untuk mengganti terang lampu 4 tingkat — dan lampu tetap ingat setelah listrik padam.',
+    brief:
+      'Setiap sentuhan pada pelat T0 (GPIO4) mengganti tingkat lampu di GPIO18: mati (0%) → redup (25%) → sedang (50%) → terang (100%) → mati lagi. Pakai PWM ledc 8-bit (duty 0, 64, 128, 255). Sentuhan yang ditahan lama tetap dihitung satu kali, dan lampu tidak boleh berubah sendiri saat tidak disentuh. Simpan tingkat dengan Preferences agar setelah daya dicabut lampu kembali ke tingkat terakhir — tetapi tulis flash hanya saat tingkatnya berubah.',
+    mission: 'lampu-sentuh',
+    starterCode: `// Tantangan T11 — Lampu sentuh pintar
+#include <Preferences.h>
+
+const int LAMPU = 18;
+const int AMBANG = 30;   // touchRead(T0): ±70 dilepas, ±12 disentuh
+
+Preferences prefs;
+int tingkat = 0;
+
+void setup() {
+  Serial.begin(115200);
+  ledcAttach(LAMPU, 5000, 8);
+  prefs.begin("lampu", false);
+  // muat tingkat yang tersimpan, lalu nyalakan lampu
+}
+
+void loop() {
+  // deteksi sentuhan BARU, ganti tingkat, terapkan, simpan
+}
+`,
+    solution: `#include <Preferences.h>
+const int LAMPU = 18;
+const int AMBANG = 30;
+const int TERANG[] = {0, 64, 128, 255};
+Preferences prefs;
+int tingkat = 0;
+bool tadiDisentuh = false;
+void setup() {
+  Serial.begin(115200);
+  ledcAttach(LAMPU, 5000, 8);
+  prefs.begin("lampu", false);
+  tingkat = prefs.getInt("tingkat", 0);
+  ledcWrite(LAMPU, TERANG[tingkat]);
+}
+void loop() {
+  bool disentuh = touchRead(T0) < AMBANG;
+  if (disentuh && !tadiDisentuh) {
+    tingkat = (tingkat + 1) % 4;
+    ledcWrite(LAMPU, TERANG[tingkat]);
+    prefs.putInt("tingkat", tingkat);
+  }
+  tadiDisentuh = disentuh;
+  delay(50);
+}
+`,
+    criteria: [
+      { id: 'sentuh', label: 'Tiap sentuhan mengganti tingkat', points: 2, hint: 'Saat disentuh: tingkat = (tingkat + 1) % 4, lalu ledcWrite(LAMPU, TERANG[tingkat]).' },
+      { id: 'duty', label: 'Terang 0% / 25% / 50% / 100%', points: 2, hint: 'Dengan resolusi 8-bit (ledcAttach(LAMPU, 5000, 8)) duty-nya 0, 64, 128, 255.' },
+      { id: 'tepi', label: 'Disentuh lama tetap satu langkah', points: 1, hint: 'Simpan keadaan sentuhan sebelumnya; ganti tingkat hanya saat berubah dari dilepas ke disentuh.' },
+      { id: 'diam', label: 'Tanpa sentuhan lampu tidak berubah', points: 1, hint: 'touchRead() berderau ±3 di sekitar 70 — pilih ambang di tengah, mis. 30, bukan dekat 70.' },
+      { id: 'ingat', label: 'Tingkat kembali setelah daya dicabut', points: 2, hint: 'Simpan dengan prefs.putInt("tingkat", tingkat) dan muat di setup() dengan prefs.getInt("tingkat", 0).' },
+      { id: 'hemat', label: 'Flash ditulis hanya saat tingkat berubah', points: 1, hint: 'Panggil prefs.putInt() sekali per sentuhan — jangan di setiap langkah peredupan atau di setiap loop().' },
+    ],
+    grade(t) {
+      const terang = (x: Tester) => x.led('lampu');
+      const settle = () => {
+        t.run(450);
+        return median(t.sample(100, terang, 10).map((x) => x.v));
+      };
+      const sentuh = (ms = 200) => {
+        t.set('pad', 'touched', true);
+        t.run(ms);
+        t.set('pad', 'touched', false);
+        return settle();
+      };
+      const pct = (v: number) => `${Math.round(v * 100)}%`;
+      t.set('pad', 'touched', false);
+      t.run(300);
+      const w0 = t.esp32().nvsWrites;
+      const b0 = settle();
+      const idle = t.sample(3000, terang, 20).map((x) => x.v);
+      const idleWrites = t.esp32().nvsWrites - w0;
+      const idleSpread = Math.max(...idle) - Math.min(...idle);
+
+      const seq = [sentuh(), sentuh(), sentuh(), sentuh()];
+      const responded = seq.some((v) => Math.abs(v - b0) > 0.03);
+      const naik = seq[0] > b0 + 0.03 && seq[1] > seq[0] + 0.03 && seq[2] > seq[1] + 0.03 && seq[3] < 0.05;
+      const urut = [b0, ...seq].map(pct).join(' → ');
+      t.check('sentuh', naik, responded ? `Terang per sentuhan: ${urut} — seharusnya naik 3 kali lalu mati.` : 'Lampu tidak berubah saat pelat disentuh.', urut);
+      const want = [0, 0.25, 0.5, 1, 0];
+      const okDuty = [b0, ...seq].every((v, i) => Math.abs(v - want[i]) <= 0.05);
+      t.check('duty', okDuty, `Terang terukur ${urut} — seharusnya 0% → 25% → 50% → 100% → 0%.`, urut);
+      t.check(
+        'diam',
+        responded && idleSpread <= 0.05,
+        responded ? `Tanpa disentuh, terang lampu berubah-ubah (${pct(Math.min(...idle))}–${pct(Math.max(...idle))}).` : 'Lampu tidak bereaksi terhadap sentuhan.',
+        'stabil tanpa sentuhan',
+      );
+
+      // tahan 1,5 detik dari tingkat mati: hanya boleh naik satu langkah
+      t.set('pad', 'touched', true);
+      const held = t.sample(1500, terang, 20).map((x) => x.v);
+      t.set('pad', 'touched', false);
+      const afterHold = settle();
+      const steady = held.every((v, i) => v <= seq[0] + 0.05 && (i === 0 || v >= held[i - 1] - 0.05));
+      t.check(
+        'tepi',
+        responded && seq[0] > 0.03 && steady && Math.abs(afterHold - seq[0]) <= 0.05,
+        !responded || seq[0] <= 0.03
+          ? 'Lampu tidak naik satu tingkat saat pelat disentuh.'
+          : `Ditahan 1,5 detik: terang berakhir di ${pct(afterHold)}${steady ? '' : ' setelah berganti-ganti'} — seharusnya satu langkah (${pct(seq[0])}).`,
+        'satu langkah',
+      );
+
+      // cabut daya di tingkat sedang, lalu di tingkat terang
+      const lvl2 = sentuh();
+      t.run(300);
+      t.powerCycle();
+      const pc2 = settle();
+      const lvl3 = sentuh();
+      t.run(300);
+      t.powerCycle();
+      const pc3 = settle();
+      const okIngat = lvl2 > 0.03 && Math.abs(pc2 - lvl2) <= 0.05 && Math.abs(pc3 - lvl3) <= 0.05 && Math.abs(lvl3 - lvl2) > 0.03;
+      t.check('ingat', okIngat, `Sebelum daya dicabut ${pct(lvl2)} dan ${pct(lvl3)}; setelah dinyalakan lagi ${pct(pc2)} dan ${pct(pc3)}.`, `${pct(pc2)} & ${pct(pc3)} kembali`);
+
+      const changes = 7;
+      const writes = t.esp32().nvsWrites - w0;
+      t.check(
+        'hemat',
+        responded && idleWrites === 0 && writes <= changes * 2,
+        !responded
+          ? 'Lampu tidak bereaksi terhadap sentuhan.'
+          : idleWrites
+            ? `Flash ditulis ${idleWrites} kali selama 3 detik tanpa sentuhan.`
+            : `Flash ditulis ${writes} kali untuk ${changes} pergantian tingkat.`,
+        `${writes} kali tulis untuk ${changes} pergantian`,
+      );
+    },
+  },
+  // ───────────────────────── T12 ─────────────────────────
+  {
+    id: 'lampu-teras-ntp',
+    no: 'T12',
+    level: 'Lanjut',
+    minutes: 12,
+    title: 'Jadwal lampu teras (NTP)',
+    tagline: 'Ambil jam dari internet dan nyalakan lampu teras tepat pukul 18:00 sampai 05:00 WIB.',
+    brief:
+      'Sambungkan ESP32 ke WiFi "Rumah-WiFi" (sandi "rahasia123"), ambil jam dari server NTP dengan zona waktu WIB (UTC+7), lalu nyalakan lampu teras di GPIO18 dari pukul 18:00:00 sampai sebelum 05:00:00 dan padamkan di luar jam itu. Cek jam minimal tiap detik dan cetak jamnya ("HH:MM:SS") ke Serial. Penilai mengatur jam server mendekati pukul 18:00 dan 05:00.',
+    mission: 'saklar-web-esp32',
+    starterCode: `// Tantangan T12 — Jadwal lampu teras (NTP)
+#include <WiFi.h>
+#include <time.h>
+
+const int LAMPU = 18;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(LAMPU, OUTPUT);
+  WiFi.begin("Rumah-WiFi", "rahasia123");
+  while (WiFi.status() != WL_CONNECTED) delay(250);
+  // atur jam internet (NTP) dengan zona waktu WIB di sini
+}
+
+void loop() {
+  // ambil jam dengan getLocalTime(), nyalakan lampu pukul 18:00–05:00
+}
+`,
+    solution: `#include <WiFi.h>
+#include <time.h>
+const int LAMPU = 18;
+const long WIB = 7 * 3600;
+void setup() {
+  Serial.begin(115200);
+  pinMode(LAMPU, OUTPUT);
+  WiFi.begin("Rumah-WiFi", "rahasia123");
+  while (WiFi.status() != WL_CONNECTED) delay(250);
+  configTime(WIB, 0, "pool.ntp.org");
+}
+void loop() {
+  struct tm t;
+  if (getLocalTime(&t)) {
+    bool malam = t.tm_hour >= 18 || t.tm_hour < 5;
+    digitalWrite(LAMPU, malam ? HIGH : LOW);
+    Serial.println(&t, "%H:%M:%S");
+  }
+  delay(1000);
+}
+`,
+    criteria: [
+      { id: 'ntp', label: 'Jam diambil dari internet (NTP)', points: 1, hint: 'Setelah WiFi tersambung panggil configTime(7 * 3600, 0, "pool.ntp.org"), lalu getLocalTime(&t) di loop().' },
+      { id: 'zona', label: 'Jam WIB tercetak di Serial', points: 1, hint: 'WIB = UTC+7: offset configTime dalam DETIK, yaitu 7 * 3600. Cetak dengan Serial.println(&t, "%H:%M:%S").' },
+      { id: 'malam', label: 'Menyala pukul 18:00 (±2 dtk)', points: 2, hint: 'Lampu menyala saat t.tm_hour >= 18 — bukan > 18 — dan tetap padam sebelumnya.' },
+      { id: 'pagi', label: 'Padam pukul 05:00 (±2 dtk)', points: 2, hint: 'Lampu masih menyala saat t.tm_hour < 5 dan padam mulai pukul 05:00.' },
+      { id: 'tengah', label: 'Tetap menyala lewat tengah malam', points: 1, hint: 'Rentang 18:00–05:00 melewati pukul 00:00: pakai ATAU (||), bukan DAN (&&).' },
+      { id: 'siang', label: 'Padam di siang hari', points: 1, hint: 'Di luar 18:00–05:00 tulis digitalWrite(LAMPU, LOW).' },
+    ],
+    grade(t) {
+      t.set('esp32', 'ntpTime', ''); // abaikan jam awal pilihan Inspector: penilai memakai jam server
+      const nyala = (x: Tester) => (x.led('teras') > 0.5 ? 1 : 0);
+      /** jam WIB sebenarnya (detik sejak tengah malam hari uji) menurut jam server */
+      const wibNow = () => t.sim.rt.clock.base + t.sim.peek().clockUs / 1e6 + WIB - HARI_UJI;
+      /** nyalakan ulang dengan jam server pada `epoch`, tunggu sinkron NTP, lalu rekam lampu `ms` */
+      const fase = (epoch: number, ms: number) => {
+        t.setWallClock(epoch);
+        t.powerCycle();
+        if (t.waitUntil((x) => x.esp32().ntpSynced, 8000, 20) < 0) return null;
+        const t0 = t.timeMs;
+        const w0 = wibNow();
+        const s = t.sample(ms, nyala, 50).map((x) => ({ t: w0 + (x.t - t0) / 1000, v: x.v }));
+        return { s, end: wibNow(), serial: t.serial() };
+      };
+      const from = (s: Sample[], sec: number) => s.filter((x) => x.t >= sec);
+
+      // senja: jam server 17:59:47,5 WIB — setengah detik agar loop() yang memeriksa jam lebih
+      // jarang dari tiap 2 detik tidak kebetulan tepat jatuh di 18:00:00
+      const senja = fase(jamWib(17, 59, 47.5), 16000);
+      t.check('ntp', !!senja, 'Jam tidak pernah tersinkron dari server NTP dalam 8 detik.', 'tersinkron');
+      if (!senja) {
+        for (const id of ['zona', 'malam', 'pagi', 'tengah', 'siang']) t.fail(id, 'Jam belum diambil dari NTP — lampu tidak bisa dijadwalkan.');
+        return;
+      }
+      const jam = [...senja.serial.matchAll(/(\d{1,2}):(\d{2}):(\d{2})/g)].pop();
+      const printed = jam ? Number(jam[1]) * 3600 + Number(jam[2]) * 60 + Number(jam[3]) : NaN;
+      const selisih = Math.abs(((((printed - senja.end) % 86400) + 86400 + 43200) % 86400) - 43200);
+      t.check('zona', selisih <= 3, jam ? `Serial mencetak ${jam[0]} saat jam WIB ${hms(senja.end)}.` : 'Serial tidak mencetak jam "HH:MM:SS".', `${jam?.[0]} WIB`);
+      const H18 = 18 * 3600;
+      const firstOn = senja.s.find((x) => x.v === 1)?.t ?? NaN;
+      const okMalam = Math.abs(firstOn - H18) <= 2 && from(senja.s, H18 + 2).every((x) => x.v === 1);
+      t.check(
+        'malam',
+        okMalam,
+        Number.isNaN(firstOn) ? `Lampu tidak menyala sampai pukul ${hms(senja.end)}.` : `Lampu menyala pukul ${hms(firstOn)} — seharusnya 18:00:00.`,
+        `menyala ${hms(firstOn)}`,
+      );
+
+      // fajar: jam server 04:59:47,5 WIB
+      const fajar = fase(jamWib(4, 59, 47.5), 16000);
+      const H5 = 5 * 3600;
+      let okPagi = false;
+      let pagiMsg = 'Jam tidak tersinkron.';
+      if (fajar) {
+        const before = fajar.s.filter((x) => x.t >= fajar.s[0].t + 1.5 && x.t < H5 - 2);
+        const firstOff = from(fajar.s, H5 - 2).find((x) => x.v === 0)?.t ?? NaN;
+        const onBefore = before.length > 0 && before.every((x) => x.v === 1);
+        okPagi = onBefore && Math.abs(firstOff - H5) <= 2 && from(fajar.s, H5 + 2).every((x) => x.v === 0);
+        pagiMsg = !onBefore
+          ? 'Pukul 04:59 lampu sudah padam — seharusnya masih menyala.'
+          : Number.isNaN(firstOff)
+            ? `Lampu masih menyala pukul ${hms(fajar.end)}.`
+            : `Lampu padam pukul ${hms(firstOff)} — seharusnya 05:00:00.`;
+      }
+      t.check('pagi', okPagi, pagiMsg, 'padam 05:00');
+
+      // lewat tengah malam (00:30) dan siang (12:00); 1,5 detik pertama untuk loop() bereaksi
+      const tengah = fase(jamWib(0, 30, 0), 4500);
+      const tengahOn = tengah ? onFraction(tengah.s.slice(30)) : 0;
+      t.check('tengah', tengahOn > 0.95, `Pukul 00:30 lampu menyala ${Math.round(tengahOn * 100)}% waktu.`, 'menyala 00:30');
+      const siang = fase(jamWib(12, 0, 0), 4500);
+      const siangOn = siang ? onFraction(siang.s.slice(30)) : 1;
+      const pernahNyala = senja.s.some((x) => x.v === 1) || !!fajar?.s.some((x) => x.v === 1) || tengahOn > 0;
+      t.check(
+        'siang',
+        pernahNyala && siangOn < 0.05,
+        pernahNyala ? `Pukul 12:00 lampu menyala ${Math.round(siangOn * 100)}% waktu.` : 'Lampu tidak pernah menyala sama sekali.',
+        'padam 12:00',
+      );
     },
   },
 ];
