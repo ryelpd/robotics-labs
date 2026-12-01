@@ -11,7 +11,7 @@ export const CUR_FISIKA: Record<string, CurriculumInfo> = {
       'Peserta didik dapat menentukan percepatan gravitasi g dari dua kecepatan dan selang waktu di antaranya.',
       'Peserta didik dapat menjelaskan sumber galat percobaan (jeda magnet, hambatan udara) dan manfaat pengulangan.',
     ],
-    tabel: { kolom: ['Percobaan ke-', 'h₁ (cm)', 'h₂ (cm)', 'v₁ (m/s)', 'v₂ (m/s)', 'Δt (s)', 'g (m/s²)'], baris: 8 },
+    tabel: { kolom: ['h₁ (cm)', 'h₂ (cm)', 'v₁ (m/s)', 'v₂ (m/s)', 'Δt (s)', 'g (m/s²)'], baris: 8 },
     pertanyaan: [
       'Berapa rata-rata dan simpangan baku g dari percobaanmu? Bandingkan dengan 9,8 m/s² dan hitung persentase selisihnya.',
       'Mengapa kecepatan rata-rata selama bola memotong berkas sama dengan kecepatan sesaat pada tengah selang itu?',
@@ -333,7 +333,7 @@ export const CUR_FISIKA: Record<string, CurriculumInfo> = {
       'Peserta didik dapat mengenali pencilan dengan aturan 1,5 × IQR dan menjelaskan pengaruhnya pada rata-rata dan median.',
       'Peserta didik dapat membandingkan sebaran data dengan dan tanpa gangguan.',
     ],
-    tabel: { kolom: ['Kondisi', 'n', 'Rata-rata (lux)', 'Median (lux)', 'Simpangan baku (lux)', 'Pencilan'], baris: 2 },
+    tabel: { kolom: ['Kondisi', 'n', 'Rata-rata (lux)', 'Median (lux)', 'Simpangan baku (lux)', 'Pencilan'], baris: 3 },
     pertanyaan: [
       'Mengapa rata-rata lebih kecil daripada median saat ada bayangan lewat?',
       'Berapa simpangan baku dengan dan tanpa gangguan? Apa artinya?',
