@@ -1,0 +1,402 @@
+/* Mode Kelas: buat tugas, rekap kelas, dan tampilan tugas siswa. */
+.g-tabs {
+  display: flex;
+  gap: 6px;
+}
+.g-tabs .chip {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+.g-buat {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.g-intro {
+  margin-top: -2px;
+}
+.g-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  font: 700 10.5px/1.2 var(--mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.g-field input,
+.g-field select,
+.g-field textarea,
+.g-search,
+.g-copy input,
+.g-copy textarea {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 2px solid var(--ink);
+  background: #fff;
+  font: 500 13px/1.3 var(--font);
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.g-field textarea,
+.g-copy textarea {
+  font: 500 12px/1.4 var(--mono);
+  resize: vertical;
+}
+.g-form {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 10px;
+}
+.g-picker {
+  display: flex;
+  flex-direction: column;
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  background: #fff;
+  overflow: hidden;
+}
+.g-picker-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-bottom: 2px solid var(--ink);
+  background: var(--paper-2);
+}
+.g-picker-head .g-search {
+  flex: 1 1 200px;
+  width: auto;
+}
+.g-seg {
+  display: flex;
+  gap: 5px;
+}
+.g-picker-list {
+  position: relative;
+  max-height: 300px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.g-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.g-pick-row:hover {
+  background: #fffbeb;
+}
+.g-pick-t {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+}
+.g-pick-t b {
+  font-weight: 600;
+}
+.g-pick-sep {
+  padding: 8px 10px 6px;
+  font: 700 10.5px/1 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  background: var(--paper-2);
+  border-bottom: 1px solid var(--line);
+}
+.g-check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 600 11.5px/1 var(--font);
+  cursor: pointer;
+}
+.g-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--ink);
+}
+.g-check.g-off {
+  opacity: 0.45;
+  cursor: default;
+}
+.g-chosen,
+.g-made,
+.g-saved,
+.g-hasil {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.g-chosen ol,
+.g-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.g-chosen li,
+.g-checklist li,
+.g-saved li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1.5px solid var(--line-2);
+  background: #fff;
+  font-size: 12.5px;
+}
+.g-chosen-t {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.g-kind {
+  flex: none;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1.2px solid var(--ink);
+  font: 700 9.5px/1 var(--mono);
+  text-transform: uppercase;
+}
+.g-kind-m {
+  background: #dcfce7;
+  color: #166534;
+}
+.g-kind-q {
+  background: #e0f2fe;
+  color: #075985;
+}
+.g-kind-c {
+  background: #fee2e2;
+  color: #991b1b;
+}
+.g-mini {
+  flex: none;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper-2);
+  font: 700 11px/1 var(--font);
+}
+.g-mini:hover:not(:disabled) {
+  background: #fff3c8;
+}
+.g-mini:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.g-mini-w {
+  padding: 0 8px;
+}
+.g-copy {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.g-copy input,
+.g-copy textarea {
+  flex: 1;
+  min-width: 0;
+}
+.g-made {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 2px solid var(--go);
+  background: #f0fdf4;
+}
+.g-saved ul {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.g-saved-t {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* ───────── rekap ───────── */
+.g-rekap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.g-rekap-top {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.g-bad {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 18px;
+  font-size: 11.5px;
+  color: #991b1b;
+}
+.g-bad code {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.g-table-wrap {
+  overflow-x: auto;
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  background: #fff;
+}
+.g-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.g-table th,
+.g-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: center;
+  white-space: nowrap;
+}
+.g-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--paper-2);
+  border-bottom: 2px solid var(--ink);
+  padding: 0;
+}
+.g-table thead th button {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 7px 8px;
+  font: 700 11px/1.2 var(--mono);
+  color: var(--ink);
+}
+.g-table thead th button:hover {
+  background: #fff3c8;
+}
+.g-sort {
+  font-size: 9px;
+  color: var(--ink-soft);
+}
+.g-table tbody th {
+  text-align: left;
+  font-weight: 600;
+}
+.g-table td.g-none {
+  color: var(--dim);
+}
+.g-table td.g-good {
+  color: #166534;
+  font-weight: 600;
+}
+.g-table td.g-low {
+  color: #b45309;
+  font-weight: 600;
+}
+.g-time {
+  font: 500 11px/1 var(--mono);
+  color: var(--ink-soft);
+}
+.g-dup {
+  font: 500 10px/1 var(--mono);
+  color: var(--ink-soft);
+}
+
+/* ───────── tugas siswa ───────── */
+.g-tugas {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.g-tugas-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font: 600 12px/1 var(--mono);
+  color: var(--ink-2);
+}
+.g-late {
+  color: #b91c1c;
+}
+.g-checklist li.ok {
+  border-color: #166534;
+  background: #f0fdf4;
+}
+.g-tick {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  border: 1.5px solid var(--ink);
+  background: #fff;
+  font-weight: 700;
+  color: #166534;
+}
+.g-status {
+  flex: none;
+  font: 700 11px/1 var(--mono);
+  color: var(--ink-soft);
+}
+.g-checklist .btn {
+  height: 30px;
+  font-size: 12px;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.g-hasil {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 2px dashed var(--line-2);
+  background: rgba(255, 255, 255, 0.6);
+}
+.g-tugas-foot {
+  justify-content: flex-end;
+}
+
+@media (max-width: 720px) {
+  .g-form,
+  .g-rekap-top {
+    grid-template-columns: 1fr;
+  }
+  .g-pick-row {
+    flex-wrap: wrap;
+  }
+  .g-pick-t {
+    flex: 1 0 100%;
+  }
+  .g-checklist li {
+    flex-wrap: wrap;
+  }
+  .g-checklist .g-chosen-t {
+    flex: 1 0 calc(100% - 120px);
+  }
+  .g-copy {
+    flex-direction: column;
+  }
+}

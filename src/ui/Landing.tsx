@@ -7,6 +7,10 @@ import { useLab } from '../lab/store';
 import { worldForMission } from '../sim/worlds';
 import { IcChip, IcPlay, PartIcon } from './icons';
 import { ScenarioDiagram } from './ScenarioDiagram';
+import { countJenjang, JENJANG_LIST, mapelOptions, matchesSchool, type JenjangFilter, type MapelFilter } from '../lab/guru';
+import { useGuru } from '../lab/guru-store';
+import { SchoolBadges } from './guru/Badges';
+import { useCurriculum } from './guru/common';
 
 type Filter = 'semua' | 'Pemula' | 'Menengah' | 'Lanjut' | 'esp32' | 'dunia' | 'Bebas' | 'tantangan';
 
@@ -21,6 +25,13 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: 'tantangan', label: '★ Tantangan' },
 ];
 
+const JENJANG_FILTERS: { id: JenjangFilter; label: string }[] = [
+  { id: 'semua', label: 'Semua jenjang' },
+  ...JENJANG_LIST.map((j) => ({ id: j as JenjangFilter, label: j })),
+  { id: 'lainnya', label: 'Lainnya' },
+];
+const MISSION_IDS = MISSIONS.map((m) => m.id);
+
 const LEVEL_CLASS: Record<string, string> = {
   Pemula: 'lv-1',
   Menengah: 'lv-2',
@@ -33,6 +44,12 @@ export function Landing() {
   const [selectedId, setSelectedId] = useState<string>(initialId);
   const [filter, setFilter] = useState<Filter>('semua');
   const [query, setQuery] = useState('');
+  const [jenjang, setJenjang] = useState<JenjangFilter>('semua');
+  const [mapel, setMapel] = useState<MapelFilter>('semua');
+  const cur = useCurriculum();
+  const mapelOpts = useMemo(() => mapelOptions(MISSION_IDS, cur), [cur]);
+  const jjCount = useMemo(() => countJenjang(MISSION_IDS, cur), [cur]);
+  const quizBest = useGuru((s) => s.quizBest);
   const [chId, setChId] = useState<string>(CHALLENGES[0].id);
   const bestScores = useLab((s) => s.bestScores);
   const isCh = filter === 'tantangan';
@@ -64,7 +81,9 @@ export function Landing() {
       } else if (filter !== 'semua' && m.level !== filter) {
         return false;
       }
+      if (!matchesSchool(m.id, cur, jenjang, mapel)) return false;
       if (!q) return true;
+      const info = cur?.[m.id];
       const partNames = m.parts.map((p) => `${CATALOG[p.type].name} ${CATALOG[p.type].short}`).join(' ').toLowerCase();
       return (
         m.id.toLowerCase().includes(q) ||
@@ -72,10 +91,13 @@ export function Landing() {
         m.tagline.toLowerCase().includes(q) ||
         m.intro.toLowerCase().includes(q) ||
         m.no.toLowerCase().includes(q) ||
-        partNames.includes(q)
+        partNames.includes(q) ||
+        (!!info && [...info.jenjang, ...info.mapel].join(' ').toLowerCase().includes(q))
       );
     });
-  }, [filter, query]);
+  }, [filter, query, cur, jenjang, mapel]);
+  const selInfo = cur?.[selected.id];
+  const selQuiz = selInfo?.kuis?.length ?? 0;
 
   const launch = (id: string, autoWire = false) => {
     useLab.getState().enterLab(id);
@@ -103,6 +125,15 @@ export function Landing() {
           <span>·</span>
           <span>{totalParts} Modul</span>
         </div>
+        <button
+          className="btn g-head-btn"
+          onClick={() => useGuru.getState().open({ kind: 'kelas', tab: 'buat' })}
+          title="Perangkat guru: buat tugas berbagi-link & rekap kelas"
+        >
+          <span>
+            <span className="g-hide-sm">Mode </span>Kelas
+          </span>
+        </button>
         <button className="btn btn-run" onClick={() => launch('bebas')}>
           <span>Eksperimen Bebas</span>
         </button>
@@ -171,6 +202,7 @@ export function Landing() {
 
             <h2>{selected.title}</h2>
             <p className="spot-tag">{selected.tagline}</p>
+            {selInfo && <SchoolBadges info={selInfo} full />}
             <p className="spot-intro">{selected.intro}</p>
 
             <div className="spotlight-viz">
@@ -200,6 +232,19 @@ export function Landing() {
                 </button>
               )}
             </div>
+            {selected.wires.length > 0 && (
+              <div className="g-spot-guru" aria-label="Perangkat kelas">
+                <button className="btn btn-ghost" onClick={() => useGuru.getState().open({ kind: 'lkpd', missionId: selected.id })}>
+                  <span>LKPD</span>
+                </button>
+                {selQuiz > 0 && (
+                  <button className="btn btn-ghost" onClick={() => useGuru.getState().open({ kind: 'kuis', missionId: selected.id })}>
+                    <span>Kuis · {selQuiz} soal</span>
+                  </button>
+                )}
+                {quizBest[selected.id] !== undefined && <span className="g-spot-best">kuis terbaik {quizBest[selected.id]}%</span>}
+              </div>
+            )}
           </div>
           )}
         </section>
@@ -225,6 +270,36 @@ export function Landing() {
               placeholder="Cari skenario atau modul…"
               aria-label="Cari skenario atau modul"
             />
+            {!isCh && (
+              <div className="g-school-filters">
+                <div className="g-jj-pills" role="group" aria-label="Filter jenjang sekolah">
+                  {JENJANG_FILTERS.map((j) => (
+                    <button
+                      key={j.id}
+                      type="button"
+                      className={`chip ${jenjang === j.id ? 'on' : ''}`}
+                      aria-pressed={jenjang === j.id}
+                      onClick={() => setJenjang(j.id)}
+                      disabled={!cur && j.id !== 'semua'}
+                    >
+                      {j.label}
+                      {cur && j.id !== 'semua' && <em className="g-count">{jjCount[j.id]}</em>}
+                    </button>
+                  ))}
+                </div>
+                <label className="g-mapel">
+                  <span>Mapel</span>
+                  <select value={mapel} onChange={(e) => setMapel(e.target.value as MapelFilter)} disabled={!cur}>
+                    <option value="semua">Semua mapel</option>
+                    {mapelOpts.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="landing-cards scroll">
@@ -299,6 +374,7 @@ export function Landing() {
                   </div>
                   <b>{m.title}</b>
                   <p>{m.tagline}</p>
+                  <SchoolBadges info={cur?.[m.id]} />
                   <div className="l-card-foot">
                     <span>
                       {m.minutes > 0 ? `${m.minutes} mnt` : 'Eksplorasi'}
@@ -322,7 +398,25 @@ export function Landing() {
             })}
             {(isCh ? chFiltered.length === 0 : filtered.length === 0) && (
               <div className="landing-empty">
-                Tidak ada skenario yang cocok dengan kata kunci <b>“{query}”</b>.
+                {query ? (
+                  <>
+                    Tidak ada skenario yang cocok dengan kata kunci <b>“{query}”</b>.
+                  </>
+                ) : (
+                  'Tidak ada skenario yang cocok dengan filter ini.'
+                )}
+                {!isCh && (jenjang !== 'semua' || mapel !== 'semua') && (
+                  <button
+                    type="button"
+                    className="link g-reset"
+                    onClick={() => {
+                      setJenjang('semua');
+                      setMapel('semua');
+                    }}
+                  >
+                    Hapus filter jenjang & mapel
+                  </button>
+                )}
               </div>
             )}
           </div>
