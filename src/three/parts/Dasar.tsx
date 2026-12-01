@@ -6,7 +6,7 @@ import { CATALOG, LED_COLORS, MOD } from '../../lab/catalog';
 import { useLab, type PartInst } from '../../lab/store';
 import { live } from '../../sim/sim';
 import { BAND_COLORS, resistorBands } from '../../sim/analog';
-import { Box, Cyl, MAT, MaleHeader, std, useGrab } from '../kit';
+import { Box, Cyl, MAT, MaleHeader, makeGlowMaterial, std, useGrab } from '../kit';
 
 const TOP = MOD.top;
 const PCB_Y = MOD.pcbY + MOD.thick / 2;
@@ -84,7 +84,7 @@ export function LedBarePart({ part }: { part: PartInst }) {
     lens: new THREE.MeshStandardMaterial({ color: hex, emissive: hex, emissiveIntensity: 0, transparent: true, opacity: 0.82, roughness: 0.18 }),
     rim: new THREE.MeshStandardMaterial({ color: hex, transparent: true, opacity: 0.85, roughness: 0.25 }),
     burnt: std('#2a1a12', 0.8),
-    glow: new THREE.SpriteMaterial({ color: hex, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
+    glow: Object.assign(makeGlowMaterial(hex), { opacity: 0 }),
   }), [hex]);
   const spot = useRef<THREE.Mesh>(null!);
   useFrame(() => {
@@ -117,7 +117,7 @@ export function LampPart({ part }: { part: PartInst }) {
     fil: new THREE.MeshStandardMaterial({ color: '#7a5a2a', emissive: '#ffb347', emissiveIntensity: 0 }),
     socket: std('#2b2b2e', 0.5),
     brass: std('#c7a44a', 0.35, 0.9),
-    glow: new THREE.SpriteMaterial({ color: '#ffd27a', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
+    glow: Object.assign(makeGlowMaterial('#ffd27a'), { opacity: 0 }),
   }));
   useFrame(() => {
     const b = Math.min(1.2, Number(live.parts[part.id]?.b ?? 0));
@@ -305,7 +305,7 @@ export function MultimeterPart({ part }: { part: PartInst }) {
     const o = live.parts[part.id];
     const text = String(o?.text ?? '0.00');
     const unit = String(o?.unit ?? (part.props.mode === 'A' ? 'mA' : part.props.mode === 'V' ? 'V' : 'Ω'));
-    const key = `${text}|${unit}|${o?.beep ? 1 : 0}|${o?.fuse ? 1 : 0}`;
+    const key = `${tex.uuid}|${text}|${unit}|${o?.beep ? 1 : 0}|${o?.fuse ? 1 : 0}`;
     if (key !== last.current) {
       last.current = key;
       const g = canvas.getContext('2d')!;
