@@ -113,7 +113,7 @@ export const CUR_LISTRIK: Record<string, CurriculumInfo> = {
       'Peserta didik dapat menjelaskan masalah pin masukan yang mengambang.',
       'Peserta didik dapat membedakan logika tombol dengan resistor pull-down dan INPUT_PULLUP.',
     ],
-    tabel: { kolom: ['Tombol', 'Dilepas (0/1)', 'Ditekan (0/1)', 'Jenis resistor'], baris: 2 },
+    tabel: { kolom: ['Tombol', 'Dilepas (0/1)', 'Ditekan (0/1)', 'Jenis resistor'], baris: 3 },
     pertanyaan: [
       'Apa yang dimaksud dengan pin mengambang (floating)?',
       'Mengapa logika tombol B terbalik?',
@@ -154,7 +154,7 @@ export const CUR_LISTRIK: Record<string, CurriculumInfo> = {
       'Peserta didik dapat menjelaskan sifat dioda yang hanya menghantarkan arus satu arah.',
       'Peserta didik dapat mengukur penurunan tegangan dioda pada bias maju.',
     ],
-    tabel: { kolom: ['Cabang', 'Arah dioda', 'LED menyala?', 'Tegangan setelah dioda (V)'], baris: 2 },
+    tabel: { kolom: ['Cabang', 'Arah dioda', 'LED menyala?', 'Tegangan setelah dioda (V)'], baris: 3 },
     pertanyaan: [
       'Mengapa LED di cabang B tidak menyala?',
       'Berapa penurunan tegangan pada dioda maju?',
