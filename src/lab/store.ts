@@ -42,6 +42,26 @@ function benchWorld(missionId: string) {
 const SCORE_KEY = 'devio:skor-tantangan';
 const CODES_KEY = 'devio:kode-sketsa';
 const SANDBOX_KEY = 'devio:sandbox';
+const BLOCKS_KEY = 'devio:blok-sketsa';
+
+/** Mode Blok: cara menyunting sketsa — teks (CodeMirror) atau blok (Blockly) */
+export type CodeMode = 'teks' | 'blok';
+/** ruang kerja blok tersimpan per sketsa */
+export interface BlockSave {
+  /** JSON serialisasi ruang kerja Blockly */
+  ws: string;
+  mode: CodeMode;
+  /** kode terakhir yang dibuat dari blok (untuk mendeteksi suntingan teks) */
+  gen?: string;
+}
+/** keadaan blok untuk sketsa berkunci `key`; misi dengan blok awal dibuka di mode blok */
+function blockStateFor(saves: Record<string, BlockSave>, key: string, starter?: string) {
+  const saved = saves[key];
+  if (saved && typeof saved.ws === 'string') {
+    return { codeMode: saved.mode === 'blok' ? 'blok' : 'teks', blocks: saved.ws, blockGen: saved.gen ?? null } as const;
+  }
+  return { codeMode: starter ? 'blok' : 'teks', blocks: starter ?? null, blockGen: null } as const;
+}
 
 function loadJson<T>(key: string, fallback: T): T {
   try {
@@ -197,6 +217,14 @@ interface LabState {
   code: string;
   /** kode hasil suntingan per misi */
   codes: Record<string, string>;
+  /** Mode Blok: sketsa disunting sebagai blok atau teks */
+  codeMode: CodeMode;
+  /** ruang kerja blok sketsa aktif (JSON Blockly); null = sketsa ini belum punya blok */
+  blocks: string | null;
+  /** kode terakhir hasil blok — beda dengan `code` berarti teks sudah disunting manual */
+  blockGen: string | null;
+  /** ruang kerja blok per sketsa (disimpan di browser) */
+  blockSaves: Record<string, BlockSave>;
   error: { line: number; msg: string } | null;
   running: boolean;
   /** kode berubah sejak terakhir dijalankan */
@@ -270,6 +298,9 @@ interface LabState {
   setFlash(keys: string[]): void;
   setCode(code: string): void;
   resetCode(): void;
+  /** editor blok berubah: simpan ruang kerja dan kode hasil generatornya */
+  setBlocks(ws: string, gen: string): void;
+  setCodeMode(mode: CodeMode): void;
   setError(e: { line: number; msg: string } | null): void;
   setRunning(r: boolean): void;
   pushLog(kind: LogKind, text: string): void;
@@ -314,6 +345,7 @@ const first = buildMissionData(MISSIONS[0]);
 const MAX_LOG_CHARS = 24000;
 
 const savedCodes = loadJson<Record<string, string>>(CODES_KEY, {});
+const savedBlocks = loadJson<Record<string, BlockSave>>(BLOCKS_KEY, {});
 const persistBench = (s: LabState, nextParts = s.parts, nextOrder = s.order, nextWires = s.wires) => {
   if (!s.embed.active && s.missionId === 'bebas' && !s.customMission && !s.challengeId) {
     saveJson(SANDBOX_KEY, { parts: nextParts, order: nextOrder, wires: nextWires });
@@ -340,6 +372,8 @@ export const useLab = create<LabState>((set, get) => ({
   stepsDone: [],
   code: savedCodes[MISSIONS[0].id] ?? first.code,
   codes: savedCodes,
+  ...blockStateFor(savedBlocks, MISSIONS[0].id, MISSIONS[0].blocks),
+  blockSaves: savedBlocks,
   error: null,
   running: false,
   stale: false,
@@ -435,6 +469,7 @@ export const useLab = create<LabState>((set, get) => ({
       usb: true,
       code: codes[id] ?? m.code,
       codes,
+      ...blockStateFor(s.blockSaves, id, mission.blocks),
       error: null,
       stale: false,
       log: [],
@@ -473,6 +508,7 @@ export const useLab = create<LabState>((set, get) => ({
       // kode dari host selalu dipakai apa adanya (memuat ulang id yang sama = tugas baru)
       code: m.code,
       codes,
+      ...blockStateFor({}, `custom:${mission.id}`, mission.blocks),
       error: null,
       stale: false,
       log: [],
@@ -502,6 +538,7 @@ export const useLab = create<LabState>((set, get) => ({
       challengeId: c.id,
       code: codes[`challenge:${c.id}`] ?? c.starterCode,
       codes: get().codes,
+      ...blockStateFor(get().blockSaves, `challenge:${c.id}`),
       gradeResult: null,
       grading: false,
       screen: 'lab',
@@ -842,6 +879,8 @@ export const useLab = create<LabState>((set, get) => ({
         parts: s.order.map((id) => s.parts[id]).filter(Boolean),
         wires: s.wires,
         code: s.code,
+        // Mode Blok (opsional; berkas lama tanpa kolom ini tetap bisa dimuat)
+        ...(s.blocks ? { blocks: s.blocks, codeMode: s.codeMode } : {}),
       },
       null,
       2,
@@ -877,11 +916,22 @@ export const useLab = create<LabState>((set, get) => ({
         wires.push({ id: `w${nextId()}`, a: w.a, b: w.b, color: typeof w.color === 'string' ? w.color : WIRE.yellow });
       }
       const past = pushPast(s);
+      const blocks = typeof data.blocks === 'string' ? data.blocks : null;
+      const codeMode: CodeMode = blocks && data.codeMode === 'blok' ? 'blok' : 'teks';
+      const key = codeKey(s);
+      const blockSaves = { ...s.blockSaves };
+      if (blocks) blockSaves[key] = { ws: blocks, mode: codeMode, gen: codeMode === 'blok' ? data.code : undefined };
+      else delete blockSaves[key];
+      if (!s.embed.active) saveJson(BLOCKS_KEY, blockSaves);
       set({
         parts,
         order,
         wires,
         code: data.code,
+        blocks,
+        codeMode,
+        blockGen: codeMode === 'blok' ? data.code : null,
+        blockSaves,
         past,
         future: [],
         running: false,
@@ -928,7 +978,30 @@ export const useLab = create<LabState>((set, get) => ({
     const s = get();
     if (s.embed.active && s.embed.readonly) return;
     const fresh = challengeById(s.challengeId)?.starterCode ?? getActiveMission(s).code;
-    set({ code: fresh, error: null, stale: s.running });
+    // Mode Blok: kembali ke blok awal misi (bila ada), selain itu ke mode teks
+    const starter = s.challengeId ? undefined : getActiveMission(s).blocks;
+    const blockSaves = { ...s.blockSaves };
+    delete blockSaves[codeKey(s)];
+    if (!s.embed.active) saveJson(BLOCKS_KEY, blockSaves);
+    set({ code: fresh, error: null, stale: s.running, blockSaves, ...blockStateFor({}, '', starter) });
+  },
+  setBlocks(ws, gen) {
+    const s = get();
+    if (s.embed.active && s.embed.readonly) return;
+    const blockSaves = { ...s.blockSaves, [codeKey(s)]: { ws, mode: s.codeMode, gen } };
+    if (!s.embed.active) saveJson(BLOCKS_KEY, blockSaves);
+    set({ blocks: ws, blockGen: gen, blockSaves });
+    if (gen !== s.code) get().setCode(gen);
+  },
+  setCodeMode(codeMode) {
+    const s = get();
+    if (codeMode === s.codeMode) return;
+    let blockSaves = s.blockSaves;
+    if (s.blocks) {
+      blockSaves = { ...s.blockSaves, [codeKey(s)]: { ws: s.blocks, mode: codeMode, gen: s.blockGen ?? undefined } };
+      if (!s.embed.active) saveJson(BLOCKS_KEY, blockSaves);
+    }
+    set({ codeMode, blockSaves });
   },
   setError(error) {
     set({ error });

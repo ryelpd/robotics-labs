@@ -21,7 +21,8 @@
     "test:listrik": "tsx scripts/listrik-test.ts",
     "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.lib.json",
     "test:guru": "tsx scripts/guru-test.ts",
-    "test": "npm run typecheck && npm run test:sim && npm run test:core && npm run test:components && npm run test:missions && npm run test:challenges && npm run test:car && npm run test:worlds && npm run test:iot && npm run test:logic && npm run test:debug && npm run test:listrik && npm run test:guru"
+    "test:blocks": "tsx scripts/blocks-test.ts",
+    "test": "npm run typecheck && npm run test:sim && npm run test:core && npm run test:components && npm run test:missions && npm run test:challenges && npm run test:car && npm run test:worlds && npm run test:iot && npm run test:logic && npm run test:debug && npm run test:listrik && npm run test:guru && npm run test:blocks"
   },
   "exports": {
     "./core": {
@@ -51,6 +52,7 @@
     "@lezer/highlight": "^1.2.5",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
+    "blockly": "^13.4.0",
     "gsap": "^3.15.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

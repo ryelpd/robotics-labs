@@ -8,6 +8,7 @@ import { IcCheck, IcEye, IcPlay, IcRotate, IcSend, IcTrash, IcWand } from './ico
 import { ChallengePanel } from './ChallengePanel';
 import { worldForMission } from '../sim/worlds';
 import { GuruSteps } from './guru/GuruSteps';
+import { BlockArea, BlockModeBar } from './BlockMode';
 
 // CodeMirror dimuat terpisah (hanya dibutuhkan di meja kerja).
 const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
@@ -202,6 +203,10 @@ function CodeTab() {
   const missionId = useLab((s) => s.missionId);
   const readonly = useLab((s) => s.embed.active && s.embed.readonly);
   const fileRef = useRef<HTMLInputElement>(null);
+  // Mode Blok
+  const codeMode = useLab((s) => s.codeMode);
+  const [showCpp, setShowCpp] = useState(true);
+  const [blocksFull, setBlocksFull] = useState(false);
 
   const copyCode = async () => {
     try {
@@ -217,7 +222,7 @@ function CodeTab() {
       <div className="strip">
         <span className="file">sketsa.ino</span>
         <span className="strip-note">
-          {running && stale ? 'kode berubah — unggah ulang' : readonly ? 'Arduino C++ · hanya-baca' : 'Arduino C++'}
+          {running && stale ? 'kode berubah — unggah ulang' : readonly ? 'Arduino C++ · hanya-baca' : codeMode === 'blok' ? 'dari blok' : 'Arduino C++'}
         </span>
         <div className="code-actions">
           <button className="link" onClick={copyCode} title="Salin seluruh kode">Salin</button>
@@ -254,9 +259,13 @@ function CodeTab() {
           )}
         </div>
       </div>
-      <Suspense fallback={<div className="editor-loading">Memuat editor…</div>}>
-        <CodeEditor />
-      </Suspense>
+      <BlockModeBar showCode={showCpp} onToggleCode={() => setShowCpp((v) => !v)} onExpand={() => setBlocksFull(true)} />
+      {codeMode === 'blok' && <BlockArea expanded={blocksFull} onCollapse={() => setBlocksFull(false)} />}
+      <div className={codeMode === 'blok' ? `dvb-codepane is-blok${showCpp || blocksFull ? '' : ' is-hidden'}${blocksFull ? ' is-solo' : ''}` : 'dvb-codepane'}>
+        <Suspense fallback={<div className="editor-loading">Memuat editor…</div>}>
+          <CodeEditor />
+        </Suspense>
+      </div>
       {error && (
         <div className="errbox" role="alert">
           <b>Baris {error.line}</b>
