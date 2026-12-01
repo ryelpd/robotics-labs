@@ -252,8 +252,9 @@ function Intruder({ m, w }: { m: M; w: RadarWorld }) {
   );
   return (
     <group ref={g} visible={false}>
-      {/* penyusup menghadap −z lokal (rotation.y diatur agar menghadap/ membelakangi radar) */}
-      <group rotation={[0, Math.PI, 0]}>
+      {/* penyusup menghadap −z lokal (rotation.y diatur agar menghadap/ membelakangi radar).
+          Skala: lebar badan (360 mm) = diameter badan di logika dunia (2 × bodyR), agar pantulan sonar & gambar cocok. */}
+      <group rotation={[0, Math.PI, 0]} scale={(2 * RADAR_CFG.bodyR * S) / 360}>
         {leg(legL, -80)}
         {leg(legR, 80)}
         <group ref={body} position={[0, 880, 0]}>

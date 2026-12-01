@@ -27,6 +27,8 @@ export interface WorldCtx {
    * null = kembali mengikuti penggeser. Dipakai dunia dengan siang-malam.
    */
   setLight(v: number | null): void;
+  /** kembalikan keadaan fisika rangkaian komponen (mis. tinggi air tandon) ke nilai props-nya */
+  resetPhysics(partId: string): void;
 }
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'info';
@@ -95,6 +97,8 @@ export class WorldRunner {
   time = 0;
   /** cahaya lingkungan dari dunia (null = ikut penggeser "Lampu ruang") */
   light: number | null = null;
+  /** dipasang oleh pemilik rangkaian: hapus keadaan fisika turunan sebuah komponen */
+  physReset: ((partId: string) => void) | null = null;
 
   constructor(private readonly source: () => { parts: WorldPart[]; out: WorldCtx['out']; powered: boolean }) {}
 
@@ -113,6 +117,9 @@ export class WorldRunner {
       },
       setLight: (v) => {
         this.light = v === null ? null : Math.max(0, Math.min(1, v));
+      },
+      resetPhysics: (id) => {
+        this.physReset?.(id);
       },
     };
   }

@@ -249,5 +249,18 @@ check('sungai: statusOf ambang 150/200/250', [statusOf(149), statusOf(150), stat
   check('radar: Acak benda deterministik', wa.crates.map((c) => [c.x, c.y]), wb.crates.map((c) => [c.x, c.y]));
 }
 
+// ── reset dunia tandon mengembalikan ketinggian air awal ──
+{
+  const s = boot('tandon-air', 'tandon-rumah');
+  const w = s.world.logic as TandonWorld;
+  run(s, 0.1);
+  const awal = w.levelPct();
+  run(s, 25);
+  const berubah = Math.abs(w.levelPct() - awal) > 3;
+  s.world.reset();
+  run(s, 0.1);
+  check('tandon: reset ↺ mengembalikan tinggi air ke kondisi awal', [berubah, Math.abs(w.levelPct() - awal) < 1.5], [true, true], () => `awal ${awal.toFixed(1)} sekarang ${w.levelPct().toFixed(1)}`);
+}
+
 console.log(`\n${pass} lulus, ${fail} gagal`);
 process.exit(fail ? 1 : 0);

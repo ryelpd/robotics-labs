@@ -828,6 +828,11 @@ export class Circuit implements IO {
     for (const id of this.steppers.keys()) if (!ids.has(id)) this.steppers.delete(id);
   }
 
+  /** hapus keadaan fisika turunan komponen (tinggi air, suhu, gas, massa) → kembali ke nilai props */
+  physReset(id: string) {
+    for (const k of [...this.phys.keys()]) if (k.slice(0, k.lastIndexOf(':')) === id) this.phys.delete(k);
+  }
+
   /** nilai fisik `key` milik komponen `id`; kembali ke prop bila pengguna mengubah prop */
   physVal(id: string, key: string, propVal: number): number {
     const k = `${id}:${key}`;

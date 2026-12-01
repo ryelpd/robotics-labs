@@ -128,6 +128,7 @@ class Sim {
         return v === null ? 0 : v / this.rt.board.logicV;
       },
     });
+    world.physReset = (id) => this.circuit.physReset(id);
     loadNvs(this.rt);
     this.savedNvs = this.rt.nvsVersion;
     this.rebuild();

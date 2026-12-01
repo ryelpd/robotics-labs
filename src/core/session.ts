@@ -173,6 +173,7 @@ export class SimulationSession {
       () => ({ light: this.world.envLight(this.light) }),
     );
     this.rt.io = this.circuit;
+    this.world.physReset = (id) => this.circuit.physReset(id);
     this.initTail(config);
   }
 
