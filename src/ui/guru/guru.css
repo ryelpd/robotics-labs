@@ -1,0 +1,310 @@
+/* Perangkat guru — bagian ringan yang ada di bundel utama: lencana, filter sekolah,
+   kotak "Perangkat kelas", tombol tugas mengambang. Semua kelas berawalan g-. */
+
+.g-sr {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ───────── lencana jenjang / mapel ───────── */
+.g-badges {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.g-jj,
+.g-mp,
+.g-fase {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1.2px solid var(--ink);
+  font: 700 9.5px/1 var(--mono);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+.g-jj-sd {
+  background: #fde68a;
+  color: #78350f;
+}
+.g-jj-smp {
+  background: #bfdbfe;
+  color: #1e3a8a;
+}
+.g-jj-sma {
+  background: #ddd6fe;
+  color: #4c1d95;
+}
+.g-mp {
+  background: #fff;
+  color: var(--ink-2);
+  border-color: var(--line-2);
+  font-weight: 600;
+}
+.g-mp-more {
+  color: var(--ink-soft);
+}
+.g-fase {
+  border-style: dashed;
+  border-color: var(--line-2);
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+.g-badges-full .g-jj,
+.g-badges-full .g-mp,
+.g-badges-full .g-fase {
+  height: 20px;
+  font-size: 10px;
+}
+
+/* ───────── filter jenjang & mapel di beranda ───────── */
+.g-school-filters {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1.5px dashed var(--line-2);
+}
+.g-jj-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.g-jj-pills .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.g-jj-pills .chip:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+.g-count {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.chip.on .g-count {
+  color: var(--ink);
+}
+.g-mapel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 700 10.5px/1 var(--mono);
+  color: var(--ink-2);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.g-mapel select {
+  height: 28px;
+  max-width: 180px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: 2px solid var(--ink);
+  background: #fff;
+  font: 600 12px/1 var(--font);
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.g-reset {
+  display: inline-flex;
+  margin: 10px auto 0;
+}
+.landing-empty .g-reset {
+  margin-left: 8px;
+}
+
+/* kartu misi: lencana tepat di atas kaki kartu */
+.l-card .g-badges {
+  margin-top: -1px;
+}
+
+/* ───────── spotlight beranda ───────── */
+.g-spot-guru {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.g-spot-guru .btn {
+  height: 30px;
+  font-size: 12px;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.g-spot-best {
+  font: 600 11px/1 var(--mono);
+  color: var(--ink-soft);
+}
+
+/* ───────── kotak "Perangkat kelas" di tab Langkah ───────── */
+.g-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-radius: 9px;
+  border: 2px dashed var(--line-2);
+  background: rgba(255, 255, 255, 0.55);
+}
+.g-steps .sec-head {
+  margin-top: 0;
+}
+.g-steps-tugas {
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--yellow);
+  border: 1.2px solid var(--ink);
+  font-size: 9.5px;
+  color: var(--ink);
+}
+.g-steps-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.g-steps-row .btn {
+  height: 32px;
+}
+.g-steps-best {
+  font: 600 11px/1.3 var(--mono);
+  color: var(--ink-soft);
+}
+
+/* ───────── tombol tugas mengambang ───────── */
+.g-tugas-pill {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(420px, calc(100vw - 32px));
+  height: 34px;
+  padding: 0 12px 0 6px;
+  border-radius: 999px;
+  border: 2px solid var(--ink);
+  background: var(--paper);
+  box-shadow: 3px 3px 0 var(--ink);
+  font: 600 12px/1 var(--font);
+  color: var(--ink);
+}
+/* di meja kerja: kanan atas area 3D, di bawah baris petunjuk, jauh dari toast, inspektor & peta */
+.g-tugas-pill.g-in-lab {
+  left: auto;
+  bottom: auto;
+  transform: none;
+  top: calc(var(--top) + var(--gap) * 2 + 60px);
+  right: calc(var(--side) + var(--gap) * 2);
+  max-width: 300px;
+}
+.panel-min ~ .g-tugas-pill.g-in-lab,
+.app.panel-min .g-tugas-pill.g-in-lab {
+  right: calc(var(--gap) * 2 + 40px);
+}
+@media (max-width: 920px) {
+  .g-tugas-pill.g-in-lab {
+    top: auto;
+    right: auto;
+    left: 50%;
+    bottom: 64px;
+    transform: translateX(-50%);
+  }
+}
+.g-tugas-pill:hover {
+  background: #fff3c8;
+}
+.g-tugas-pill-k {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--yellow);
+  border: 1.5px solid var(--ink);
+  font: 700 10px/1 var(--mono);
+  text-transform: uppercase;
+}
+.g-tugas-pill-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.g-tugas-pill b {
+  font: 700 11px/1 var(--mono);
+}
+.g-loading {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 90;
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 2px solid var(--ink);
+  background: var(--paper);
+  box-shadow: 3px 3px 0 var(--ink);
+  font: 600 12px/1 var(--mono);
+}
+
+@media (max-width: 920px) {
+  .landing-head .g-head-btn {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+    margin-left: auto;
+  }
+  .landing-head .g-head-btn + .btn-run {
+    margin-left: 0;
+  }
+  .g-school-filters {
+    flex-wrap: wrap;
+  }
+  .g-jj-pills {
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .g-jj-pills::-webkit-scrollbar {
+    display: none;
+  }
+  .g-jj-pills .chip {
+    flex: none;
+  }
+  .g-mapel {
+    flex: 1;
+  }
+  .g-mapel select {
+    flex: 1;
+    max-width: none;
+  }
+}
+@media (max-width: 420px) {
+  .landing-head .brand-txt i,
+  .g-hide-sm {
+    display: none;
+  }
+  .landing-head .g-head-btn,
+  .landing-head .g-head-btn + .btn-run {
+    padding: 0 9px;
+  }
+}

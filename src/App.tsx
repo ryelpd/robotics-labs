@@ -11,6 +11,7 @@ import { TopBar } from './ui/TopBar';
 import { CarHud } from './ui/CarHud';
 import { WorldHud } from './ui/WorldHud';
 import { PhonePanel } from './ui/PhonePanel';
+import { GuruLayer } from './ui/guru/GuruLayer';
 
 // Meja 3D (three.js + R3F) dimuat terpisah agar halaman beranda tampil lebih cepat.
 const Scene = lazy(() => import('./three/Scene').then((m) => ({ default: m.Scene })));
@@ -115,7 +116,12 @@ export function App() {
   const embed = useLab((s) => s.embed);
   const carOn = useLab((s) => s.car.on || s.worldMode.on);
   if (screen === 'landing' && !embed.active) {
-    return <Landing />;
+    return (
+      <>
+        <Landing />
+        <GuruLayer />
+      </>
+    );
   }
   const isStage = embed.active && embed.ui === 'stage';
   const missionsLocked = embed.active && embed.hideMissions;
@@ -152,6 +158,7 @@ export function App() {
       </div>
       {!isStage && !missionsLocked && <MissionsDialog />}
       {!isStage && <ShortcutsDialog />}
+      {!isStage && <GuruLayer />}
     </div>
   );
 }

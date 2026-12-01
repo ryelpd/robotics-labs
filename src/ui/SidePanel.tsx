@@ -7,6 +7,7 @@ import { live, sim } from '../sim/sim';
 import { IcCheck, IcEye, IcPlay, IcRotate, IcSend, IcTrash, IcWand } from './icons';
 import { ChallengePanel } from './ChallengePanel';
 import { worldForMission } from '../sim/worlds';
+import { GuruSteps } from './guru/GuruSteps';
 
 // CodeMirror dimuat terpisah (hanya dibutuhkan di meja kerja).
 const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
@@ -179,6 +180,7 @@ function StepsTab() {
           </ul>
         </>
       )}
+      {!inChallenge && !customMission && <GuruSteps missionId={m.id} />}
     </div>
   );
 }
