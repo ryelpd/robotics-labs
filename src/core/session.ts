@@ -17,6 +17,8 @@ import { compile, Interp } from '../sim/interp';
 import { SketchError } from '../sim/lexer';
 import { RobotSim } from '../sim/robot';
 import { WorldRunner, type WorldDef, type WorldPart } from '../sim/world';
+import { SketchDebugger } from '../sim/debug';
+import { debugView, type DebugView } from '../sim/debug-view';
 
 export interface SimConfig {
   missionId?: string;
@@ -145,6 +147,11 @@ export class SimulationSession {
   private lastWifiTx = 0;
   /** pencatat daya (perkiraan arus papan + modul) */
   readonly power = new PowerMeter();
+  /**
+   * Debugger sketsa: setBreakpoints([baris]), resume(), step(), stepOver(), stepOut(), pause(); variabel lewat debugView().
+   * Titik henti bertahan antar-start(); saat berhenti, step()/runFor() tidak memajukan jam simulasi.
+   */
+  readonly debug = new SketchDebugger();
 
   constructor(config: SimConfig = {}) {
     this.config = config;
@@ -366,6 +373,7 @@ export class SimulationSession {
 
     this.it = new Interp(prog, host);
     this.gen = this.it.main();
+    this.debug.attach(this.it);
     this.target = 0;
     this.serialBuf = '';
     this.warnings = [...warnings];
@@ -380,6 +388,11 @@ export class SimulationSession {
   step(dtSec: number, opts?: { maxWallMs?: number }) {
     const step = Math.min(Math.max(0, dtSec), 0.05);
     const tStart = Date.now();
+    // debugger berhenti: jam simulasi, dunia, dan robot membeku
+    if (this.running && this.debug.paused) {
+      this.circuit.update(0, this.outParts);
+      return;
+    }
     if (this.world.logic) this.world.step(step);
     if (this.running && this.it && this.gen) {
       const it = this.it;
@@ -390,6 +403,11 @@ export class SimulationSession {
         while (it.clock < this.target) {
           it.budget = 4000;
           if (this.gen.next().done) break;
+          if (this.debug.paused) {
+            // titik henti: jam berhenti tepat di pernyataan ini
+            this.target = Math.max(t0, Math.min(this.target, it.clock));
+            break;
+          }
           if (opts?.maxWallMs !== undefined && Date.now() - tStart > opts.maxWallMs) {
             if (it.clock < this.target) this.target = Math.max(it.clock, t0 + 1);
             break;
@@ -456,6 +474,7 @@ export class SimulationSession {
   stop() {
     if (!this.running) return;
     this.running = false;
+    this.debug.detach();
     this.it = null;
     this.gen = null;
     this.circuit.powered = false;
@@ -474,6 +493,11 @@ export class SimulationSession {
     running: boolean;
   } {
     return { parts: this.outParts, board: this.rt.board, serial: this.serialBuf, clockUs: this.target, running: this.running };
+  }
+
+  /** tempat debugger berhenti + variabel global & lokal (null bila sketsa tidak sedang berhenti) */
+  debugView(): DebugView | null {
+    return debugView(this.debug);
   }
 
   /** misi yang sedang dimuat (null untuk rangkaian bebas) */

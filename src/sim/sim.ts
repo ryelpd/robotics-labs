@@ -13,6 +13,7 @@ import type { SimSnapshot } from '../core/session';
 import { appendTail } from '../core/buffer';
 import { PowerMeter, estimatePower } from './power';
 import { LogicRecorder } from './logic';
+import { SketchDebugger } from './debug';
 
 /** Keadaan langsung yang dibaca model 3D tiap frame (di luar React). */
 export const live = {
@@ -100,6 +101,9 @@ class Sim {
   private savedNvs = 0;
   /** pencatat daya (perkiraan arus papan + modul) */
   readonly power = new PowerMeter();
+  /** debugger sketsa (titik henti & langkah); panelnya ada di tab Kode */
+  readonly debug = new SketchDebugger();
+  private lastStop: unknown = null;
   private nvsSaveAt = 0;
 
   /** hapus seluruh isi flash NVS ESP32 (tombol di Inspector) */
@@ -131,6 +135,16 @@ class Sim {
     world.physReset = (id) => this.circuit.physReset(id);
     loadNvs(this.rt);
     this.savedNvs = this.rt.nvsVersion;
+    this.debug.subscribe(() => {
+      // berhenti di titik henti: tampilkan tab Kode agar baris yang disorot terlihat
+      const stop = this.debug.stop;
+      if (!stop || stop === this.lastStop) return;
+      this.lastStop = stop;
+      this.flush();
+      const st = useLab.getState();
+      if (st.panelMin) st.togglePanel();
+      if (st.tab !== 'code') st.setTab('code');
+    });
     this.rebuild();
     audio.setMuted(!useLab.getState().sound);
     useLab.subscribe((s, p) => {
@@ -266,6 +280,7 @@ class Sim {
 
     this.it = new Interp(prog, host);
     this.gen = this.it.main();
+    this.debug.attach(this.it);
     this.power.reset();
     this.target = 0;
     this.outBuf = '';
@@ -285,6 +300,7 @@ class Sim {
   private halt() {
     this.flush();
     this.running = false;
+    this.debug.detach();
     this.it = null;
     this.gen = null;
     this.circuit.powered = false;
@@ -388,11 +404,13 @@ class Sim {
       this.halt();
     }
     const now = performance.now();
-    const step = Math.min(dt, 0.05);
+    // debugger berhenti: jam simulasi, dunia, robot, dan suara membeku; adegan 3D tetap digambar
+    const frozen = this.running && this.debug.paused;
+    const step = frozen ? 0 : Math.min(dt, 0.05);
     // Mode Dunia: dunia menggerakkan sensor sebelum sketsa membaca nilainya pada frame ini
-    if (world.logic) world.step(step);
+    if (world.logic && !frozen) world.step(step);
     let simDt = 0;
-    if (this.running && this.it && this.gen) {
+    if (this.running && this.it && this.gen && !frozen) {
       const it = this.it;
       const t0 = this.target;
       this.target += step * 1e6;
@@ -401,6 +419,11 @@ class Sim {
         while (it.clock < this.target) {
           it.budget = 4000;
           if (this.gen.next().done) break;
+          if (this.debug.paused) {
+            // titik henti: jam berhenti tepat di pernyataan ini
+            this.target = Math.max(t0, Math.min(this.target, it.clock));
+            break;
+          }
           if (performance.now() - now > 9) {
             // sketsa terlalu berat untuk waktu nyata: perlambat jam simulasi
             if (it.clock < this.target) this.target = Math.max(it.clock, t0 + 1);
@@ -445,7 +468,7 @@ class Sim {
       live.esp32.tx = now < this.wifiTxUntil ? 1 : 0;
       live.esp32.sleep = this.rt.sleep.active ? 1 : 0;
       const parts = s.order.map((id) => s.parts[id]).filter(Boolean) as { id: string; type: string; props: Record<string, any> }[];
-      this.power.add(simDt, estimatePower(this.rt, true, parts as any, live.parts, (id) => this.circuit.fromBattery(id), now < this.wifiTxUntil));
+      if (!frozen) this.power.add(simDt, estimatePower(this.rt, true, parts as any, live.parts, (id) => this.circuit.fromBattery(id), now < this.wifiTxUntil));
       if (this.rt.events.length) {
         this.flush();
         for (const e of this.rt.events.splice(0)) s.pushLog('sys', e.msg);
@@ -472,12 +495,14 @@ class Sim {
       const p = s.parts[id];
       if (p?.type !== 'buzzer') continue;
       const o = live.parts[id];
-      audio.set(id, o?.hz ?? 0, this.running ? o?.vol ?? 0 : 0);
+      audio.set(id, o?.hz ?? 0, this.running && !frozen ? o?.vol ?? 0 : 0);
     }
 
     // robot virtual
     const ms = this.motors();
-    if (ms) {
+    if (ms && frozen) {
+      // robot ikut berhenti selama debugger berhenti
+    } else if (ms) {
       const car = s.car;
       if (car.on && car.control === 'manual') {
         // setir manual mengambil alih motor (seperti remote RC), sketsa tetap berjalan

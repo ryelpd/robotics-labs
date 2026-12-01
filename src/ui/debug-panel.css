@@ -1,0 +1,208 @@
+/* Panel debugger (tab Kode) — semua kelas berawalan .dbg */
+.dbg {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-top: 2px solid var(--ink);
+  background: var(--paper-2);
+  max-height: 46%;
+  min-height: 0;
+}
+.dbg.is-paused {
+  background: #fff7e0;
+}
+.dbg-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 6px 10px;
+  flex: none;
+}
+.dbg-state {
+  font: 600 11px/1.3 var(--mono);
+  color: var(--ink-soft);
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.dbg-state.is-run::before,
+.dbg-state.is-paused::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: 1px;
+  background: var(--go);
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+.dbg-state.is-paused {
+  color: var(--ink);
+  font-weight: 700;
+}
+.dbg-state.is-paused::before {
+  background: var(--yellow);
+}
+.dbg-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.dbg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font: 700 11px/1 var(--font);
+  box-shadow: 1.5px 1.5px 0 var(--ink);
+  cursor: pointer;
+}
+.dbg-btn:hover:not(:disabled) {
+  background: var(--paper);
+}
+.dbg-btn:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 0.5px 0.5px 0 var(--ink);
+}
+.dbg-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+  box-shadow: none;
+}
+.dbg-btn.is-go:not(:disabled) {
+  background: var(--go);
+  color: #fff;
+}
+.dbg-btn:focus-visible,
+.dbg-clear:focus-visible,
+.dbg-where:focus-visible,
+.dbg-toggle:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.dbg-clear {
+  font: 700 11px/1 var(--font);
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  cursor: pointer;
+}
+.dbg-clear:hover {
+  color: var(--ink);
+}
+.dbg-where {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0 10px 6px;
+  padding: 6px 8px;
+  border: 1.5px dashed var(--line-2);
+  border-radius: 6px;
+  background: #fff;
+  font: 500 11.5px/1.3 var(--mono);
+  color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
+  flex: none;
+}
+.dbg-where b {
+  color: var(--ink);
+}
+.dbg-isr {
+  font-style: normal;
+  font-weight: 700;
+  color: #9a3412;
+  background: #ffedd5;
+  border-radius: 4px;
+  padding: 0 5px;
+}
+.dbg-clock {
+  margin-left: auto;
+  color: var(--mute);
+}
+.dbg-vars {
+  overflow: auto;
+  min-height: 0;
+  padding: 0 10px 8px;
+}
+.dbg-group + .dbg-group {
+  margin-top: 6px;
+}
+.dbg-group-h {
+  display: block;
+  font: 700 10px/1.6 var(--font);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.dbg-toggle {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.dbg-grid {
+  display: grid;
+  grid-template-columns: minmax(70px, max-content) minmax(0, max-content) minmax(0, 1fr);
+  border: 1.5px solid var(--line-2);
+  border-radius: 6px;
+  background: #fff;
+  overflow: hidden;
+}
+.dbg-row {
+  display: contents;
+}
+.dbg-row > span {
+  padding: 3px 8px;
+  font: 500 11.5px/1.45 var(--mono);
+  border-top: 1px solid var(--line);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dbg-row:first-child > span {
+  border-top: 0;
+}
+.dbg-name {
+  color: var(--ink);
+  font-weight: 700 !important;
+}
+.dbg-type {
+  color: #0f766e;
+}
+.dbg-val {
+  color: var(--ink-2);
+}
+.dbg-row.is-changed > span {
+  background: rgba(255, 201, 60, 0.28);
+}
+.dbg-empty {
+  font: 500 11px/1.4 var(--mono);
+  color: var(--mute);
+}
+@media (max-width: 520px) {
+  .dbg-btn span {
+    display: none;
+  }
+  .dbg-opt {
+    display: none;
+  }
+  .dbg-grid {
+    grid-template-columns: minmax(60px, max-content) minmax(0, 1fr);
+  }
+  .dbg-type {
+    display: none;
+  }
+}

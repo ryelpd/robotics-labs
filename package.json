@@ -17,8 +17,9 @@
     "test:worlds": "tsx scripts/worlds-test.ts && tsx scripts/world-a-test.ts && tsx scripts/world-b-test.ts && tsx scripts/world-c-test.ts",
     "test:iot": "tsx scripts/net-test.ts && tsx scripts/iot-engine-test.ts && tsx scripts/iot-missions-test.ts && tsx scripts/esp32-p2-test.ts && tsx scripts/esp2-missions-test.ts && tsx scripts/engine-p3-test.ts && tsx scripts/p3-missions-test.ts",
     "test:logic": "tsx scripts/logic-test.ts",
+    "test:debug": "tsx scripts/debugger-test.ts",
     "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.lib.json",
-    "test": "npm run typecheck && npm run test:sim && npm run test:core && npm run test:components && npm run test:missions && npm run test:challenges && npm run test:car && npm run test:worlds && npm run test:iot && npm run test:logic"
+    "test": "npm run typecheck && npm run test:sim && npm run test:core && npm run test:components && npm run test:missions && npm run test:challenges && npm run test:car && npm run test:worlds && npm run test:iot && npm run test:logic && npm run test:debug"
   },
   "exports": {
     "./core": {

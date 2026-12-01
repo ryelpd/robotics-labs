@@ -140,6 +140,36 @@ export interface Program {
   warnings: string[];
   /** slot global RTC_DATA_ATTR (bertahan saat bangun dari deep sleep) */
   rtc?: number[];
+  /** nama variabel per slot (panel variabel debugger) */
+  vars?: DebugInfo;
+}
+
+/** keterangan satu variabel untuk debugger: slot, tipe, dan rentang baris cakupannya */
+export interface VarMeta {
+  name: string;
+  slot: number;
+  st: string;
+  cls?: string;
+  dims: number;
+  /** larik char (char buf[N]) */
+  carr?: boolean;
+  isConst?: boolean;
+  /** variabel static lokal: nama fungsinya */
+  fn?: string;
+  /** baris deklarasi … baris '}' penutup cakupan */
+  from: number;
+  to: number;
+}
+export interface DebugInfo {
+  globals: VarMeta[];
+  funcs: { name: string; from: number; to: number; locals: VarMeta[] }[];
+}
+
+/** penghubung debugger: null di Interp.dbg = tidak aktif (tanpa biaya) */
+export interface DebugHook {
+  paused: boolean;
+  /** dipanggil di awal tiap pernyataan saat mode debug; true = berhenti di sini (paused sudah diset) */
+  at(s: Node, it: Interp): boolean;
 }
 
 const ST_RT: Record<string, RT> = {
@@ -327,6 +357,24 @@ interface VarInfo {
 
 const isNum = (t: RT) => t === 'int' || t === 'float' || t === 'char' || t === 'bool';
 
+/** baris terakhir sebuah pernyataan (perkiraan untuk badan tanpa kurung kurawal) */
+function lastLine(s: Node): number {
+  switch (s.k) {
+    case 'block':
+    case 'switch':
+      return s.end ?? s.line;
+    case 'if':
+      return lastLine(s.b ?? s.a);
+    case 'while':
+    case 'for':
+      return lastLine(s.body);
+    case 'do':
+      return lastLine(s.body) + 1;
+    default:
+      return s.line;
+  }
+}
+
 class Resolver {
   scopes: Map<string, VarInfo>[] = [new Map()];
   funcs = new Map<string, FuncInfo>();
@@ -338,6 +386,11 @@ class Resolver {
   staticInits: Node[] = [];
   warnings: string[] = [];
   rtcSlots: number[] = [];
+  /** baris akhir tiap cakupan (sejajar dengan scopes) — untuk panel variabel debugger */
+  scopeEnds: number[] = [Infinity];
+  dbgGlobals: VarMeta[] = [];
+  dbgLocals: VarMeta[] = [];
+  dbgFuncs: DebugInfo['funcs'] = [];
   /** ESP32: int 32-bit */
   wide: boolean;
 
@@ -443,6 +496,7 @@ class Resolver {
       includes: ast.includes,
       warnings: this.warnings,
       rtc: this.rtcSlots,
+      vars: { globals: this.dbgGlobals, funcs: this.dbgFuncs },
     };
   }
 
@@ -452,14 +506,21 @@ class Resolver {
     this.nLocals = 0;
     const scope = new Map<string, VarInfo>();
     this.scopes.push(scope);
+    const end: number = f.body.end ?? f.line;
+    this.scopeEnds.push(end);
+    this.dbgLocals = [];
     for (const p of f.params) {
+      const idx = this.nLocals++;
       scope.set(p.name, {
-        g: false, idx: this.nLocals++, st: p.type.base, cls: p.type.cls, dims: p.dims, isConst: p.type.isConst,
+        g: false, idx, st: p.type.base, cls: p.type.cls, dims: p.dims, isConst: p.type.isConst,
       });
+      this.dbgLocals.push({ name: p.name, slot: idx, st: p.type.base, cls: p.type.cls, dims: p.dims, from: f.line, to: end });
     }
     for (const s of f.body.body) this.rs(s);
     f.body.bl = f.body.body.some((s: Node) => s.bl);
     this.scopes.pop();
+    this.scopeEnds.pop();
+    this.dbgFuncs.push({ name: f.name, from: f.line, to: end, locals: this.dbgLocals });
     info.nslots = this.nLocals;
     this.inFunc = null;
   }
@@ -525,6 +586,12 @@ class Resolver {
       g, idx: g ? this.nGlobals++ : this.nLocals++, st, cls: d.type.cls, dims: d.dims.length, isConst: d.type.isConst, carr: !!d.carr,
     };
     scope.set(d.name, info);
+    const meta: VarMeta = {
+      name: d.name, slot: info.idx, st, cls: d.type.cls, dims: info.dims, carr: info.carr, isConst: info.isConst,
+      from: d.line, to: this.scopeEnds[this.scopeEnds.length - 1],
+    };
+    if (g && this.inFunc) meta.fn = this.inFunc.name;
+    (g ? this.dbgGlobals : this.dbgLocals).push(meta);
     if (d.type.rtc) this.rtcSlots.push(info.idx);
     d.g = g;
     d.idx = info.idx;
@@ -558,8 +625,10 @@ class Resolver {
     switch (s.k) {
       case 'block':
         this.scopes.push(new Map());
+        this.scopeEnds.push(s.end ?? s.line);
         for (const x of s.body) this.rs(x);
         this.scopes.pop();
+        this.scopeEnds.pop();
         s.bl = s.body.some((x: Node) => x.bl);
         break;
       case 'decl':
@@ -590,6 +659,7 @@ class Resolver {
         break;
       case 'for':
         this.scopes.push(new Map());
+        this.scopeEnds.push(lastLine(s));
         if (s.init) this.rs(s.init);
         if (s.c) this.rx(s.c);
         if (s.step) this.rx(s.step);
@@ -597,12 +667,14 @@ class Resolver {
         this.rs(s.body);
         this.loops--;
         this.scopes.pop();
+        this.scopeEnds.pop();
         s.bl = true;
         break;
       case 'switch': {
         this.rx(s.e);
         let bl = s.e.bl;
         this.scopes.push(new Map());
+        this.scopeEnds.push(s.end ?? s.line);
         this.switches++;
         for (const c of s.cases) {
           if (c.test) this.rx(c.test);
@@ -610,6 +682,7 @@ class Resolver {
         }
         this.switches--;
         this.scopes.pop();
+        this.scopeEnds.pop();
         s.bl = bl;
         break;
       }
@@ -1085,6 +1158,10 @@ export class Interp {
   bootClock = 0;
   /** ESP32: int 32-bit; Uno: int 16-bit */
   wide: boolean;
+  /** debugger aktif (null = mode biasa, tanpa pemeriksaan per pernyataan) */
+  dbg: DebugHook | null = null;
+  /** kedalaman interupsi/callback asinkron yang sedang berjalan (0 = kode biasa) */
+  irqLevel = 0;
 
   constructor(public prog: Program, public host: Host) {
     this.globals = new Array(prog.nGlobals).fill(0);
@@ -1259,7 +1336,7 @@ export class Interp {
           this.load(pick);
           this.cur = pick;
           this.loaded = true;
-          yield* this.host.irq(this);
+          yield* this.runIrq(this.host.irq);
         }
         continue;
       }
@@ -1282,6 +1359,8 @@ export class Interp {
         this.loaded = false;
         this.clock = pick.clock;
       }
+      // debugger berhenti di tugas ini: seluruh papan ikut berhenti (jangan jalankan tugas lain)
+      if (this.dbg !== null && this.dbg.paused) yield;
     }
   }
 
@@ -1408,7 +1487,17 @@ export class Interp {
   *tick(): G<void> {
     yield;
     const h = this.host.irq;
-    if (h) yield* h(this);
+    if (h) yield* this.runIrq(h);
+  }
+
+  /** jalankan pemeriksa interupsi host; irqLevel menandai kode ISR untuk debugger */
+  private *runIrq(h: (it: Interp) => Generator<void, void, void>): G<void> {
+    this.irqLevel++;
+    try {
+      yield* h(this);
+    } finally {
+      this.irqLevel--;
+    }
   }
 
   /** jalankan generator pustaka sampai selesai (jalur sinkron; titik jeda diabaikan) */
@@ -1851,6 +1940,10 @@ export class Interp {
   }
 
   *execG(s: Node): G<number> {
+    if (this.dbg !== null && this.dbg.at(s, this)) {
+      // titik henti/langkah: jam simulasi membeku sampai debugger melanjutkan
+      while (this.dbg !== null && this.dbg.paused) yield;
+    }
     if (!s.bl) return this.execS(s);
     this.line = s.line;
     this.clock += STMT_US;
@@ -1933,6 +2026,11 @@ export class Interp {
       case 'return':
         this.ret = s.e ? yield* this.evg(s.e) : 0;
         return 3;
+      // hanya lewat jalur ini saat mode debug (break/continue biasanya bl = false)
+      case 'break':
+        return 1;
+      case 'continue':
+        return 2;
     }
     return this.execS(s);
   }
