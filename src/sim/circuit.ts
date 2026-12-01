@@ -4,6 +4,7 @@ import { Board, INPUT_PULLUP, MAX_PINS, OUTPUT, pinName, type IO } from './ardui
 import { TOUCH_PINS } from './esp32x';
 import { AnalogLab } from './analogLab';
 import { LAB_BEHAVIOR, LAB_TIMED, LabApparatus } from './apparatus';
+import { SCHOOL_BEHAVIOR, SchoolPhysics } from './sekolah-circuit';
 
 const TOUCH_GPIO = new Set(Object.values(TOUCH_PINS));
 
@@ -778,6 +779,8 @@ const BEHAVIOR: Partial<Record<PartType, Behavior>> = {
   },
   // alat praktikum fisika (gerbang cahaya, jatuh bebas, bandul, bangku optik) — src/sim/apparatus.ts
   ...LAB_BEHAVIOR,
+  // paket sekolah: Pulse Sensor, pH, TDS, panel surya, RTC DS3231, sensor suara
+  ...SCHOOL_BEHAVIOR,
 };
 
 export interface Problems {
@@ -816,6 +819,8 @@ export class Circuit implements IO {
   /** detik sejak elemen pemanas MQ-2 menyala */
   private warmT = new Map<string, number>();
   private steppers = new Map<string, { pos: number; coils: number; rpm: number; phase: number }>();
+  /** keadaan komponen paket sekolah (denyut, larutan pH/TDS, RTC, kebisingan) */
+  readonly school = new SchoolPhysics(this);
 
   constructor(
     public board: Board,
@@ -845,6 +850,7 @@ export class Circuit implements IO {
     for (const id of this.steppers.keys()) if (!ids.has(id)) this.steppers.delete(id);
     this.analog.rebuild(parts);
     this.lab.prune(ids);
+    this.school.prune(ids);
   }
 
   /** hapus keadaan fisika turunan komponen (tinggi air, suhu, gas, massa) → kembali ke nilai props */
@@ -926,6 +932,7 @@ export class Circuit implements IO {
     const DRIVE: Partial<Record<PartType, string[]>> = {
       button: ['OUT'], pot: ['OUT'], pir: ['OUT'], ir: ['OUT'], ldr: ['AO', 'DO', 'OUT'], soil: ['AO', 'DO'],
       mq2: ['AO', 'DO'], rain: ['AO', 'DO'], joystick: ['VRX', 'VRY'],
+      pulse: ['SIG'], ph: ['PO'], mic: ['AO', 'DO'],
     };
     for (const n of this.nets) {
       const gpios = n.pins.filter((np) => np.type === 'esp32' && np.pin.uno !== undefined).map((np) => np.pin.label);
@@ -1035,7 +1042,17 @@ export class Circuit implements IO {
       const a = Number(this.getProps(p.id).addr);
       out.push({ addr: Number.isFinite(a) && a > 0 ? a : p.type === 'lcd' ? 0x27 : 0x3c, type: p.type, id: p.id });
     }
+    out.push(...this.school.i2c());
     return out;
+  }
+
+  /** RTC DS3231 di bus I²C (null = tidak menjawab) */
+  rtcGet() {
+    return this.school.rtcGet();
+  }
+
+  rtcSet(epoch: number): boolean {
+    return this.school.rtcSet(epoch);
   }
 
   /** touchRead(): ±70 tanpa sentuhan, ±12 saat pelat disentuh (sedikit derau seperti sensor asli) */
@@ -1324,6 +1341,7 @@ export class Circuit implements IO {
       }
     }
     this.stepPhysics(dt, out);
+    this.school.step(dt, out);
     this.board.toneLatch.fill(0);
   }
 

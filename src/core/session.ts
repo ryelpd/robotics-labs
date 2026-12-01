@@ -263,6 +263,7 @@ export class SimulationSession {
     this.serialBuf = '';
     this.warnings = [];
     this.robot.reset();
+    this.circuit.school.reset();
     this.rebuild();
     if (opts?.autoWire) this.autoWire();
   }

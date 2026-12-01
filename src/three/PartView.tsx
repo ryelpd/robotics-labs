@@ -16,6 +16,7 @@ import { CapacitorPart, CellPackPart, DiodePart, LampPart, LdrBarePart, LedBareP
 import { Hx711Module, Mq2Module, RainModule, RfidModule, Sr595Module, StepperModule, TouchpadModule } from './parts/Extras';
 import { Uno } from './parts/Uno';
 import { FreefallModule, OptbenchModule, PendulumModule, PhotogateModule } from './parts/LabApparatus';
+import { MicModule, PhModule, PulseModule, RtcModule, SolarModule, TdsModule } from './parts/Sekolah';
 
 const PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const TMP = new THREE.Vector3();
@@ -70,6 +71,12 @@ function Model({ part }: { part: PartInst }) {
     case 'freefall': return <FreefallModule part={part} />;
     case 'pendulum': return <PendulumModule part={part} />;
     case 'optbench': return <OptbenchModule part={part} />;
+    case 'pulse': return <PulseModule part={part} />;
+    case 'ph': return <PhModule part={part} />;
+    case 'tds': return <TdsModule part={part} />;
+    case 'solar': return <SolarModule part={part} />;
+    case 'rtc': return <RtcModule part={part} />;
+    case 'mic': return <MicModule part={part} />;
   }
 }
 

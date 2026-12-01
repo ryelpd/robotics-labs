@@ -7,7 +7,7 @@ import { MISSIONS, missionById, type Mission } from './missions';
 import { normalizeMission } from './validate';
 import { CHALLENGES, type Challenge } from './challenges';
 import type { GradeResult } from '../core/grade';
-import { WALLED_MISSIONS, resetRobot, robot } from '../sim/robot';
+import { WALLED_MISSIONS, isTrackMission, resetRobot, robot } from '../sim/robot';
 import { resetDrive } from '../sim/car';
 import { clearAnimatedWires, markWireAnimated } from './wireAnim';
 
@@ -35,7 +35,7 @@ export interface WorldModeState {
 function benchWorld(missionId: string) {
   robot.walls = false;
   robot.arena = missionId === 'robot-penghindar';
-  robot.track = missionId === 'robot-line-follower';
+  robot.track = isTrackMission(missionId);
   if (WALLED_MISSIONS.has(missionId)) robot.track = robot.walls = true;
   resetRobot();
 }
@@ -585,7 +585,7 @@ export const useLab = create<LabState>((set, get) => ({
       s.showToast('warn', 'Mode Mobil butuh dua motor roda yang terpasang di meja.');
       return;
     }
-    const world: CarWorld = s.missionId === 'robot-line-follower' || s.order.some((id) => s.parts[id]?.type === 'ir') ? 'track' : 'arena';
+    const world: CarWorld = isTrackMission(s.missionId) || s.order.some((id) => s.parts[id]?.type === 'ir') ? 'track' : 'arena';
     robot.walls = true;
     robot.arena = world === 'arena';
     robot.track = world === 'track';

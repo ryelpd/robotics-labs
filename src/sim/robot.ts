@@ -19,6 +19,8 @@ export const TRACK = { rx: 72, ry: 52, width: 8 };
  * sejauh ±1 m, sehingga sonar membaca jarak yang berkurang tepat sebesar jarak tempuh (GLB/GLBB).
  */
 export const WALLED_MISSIONS = new Set(['glb-glbb-mobil']);
+/** misi yang memakai lintasan garis oval sebagai dunia robot */
+export const isTrackMission = (id: string | null | undefined) => id === 'robot-line-follower' || id === 'line-follower-pid';
 
 const WHEEL_R = 3.25;
 const WHEEL_TRACK = 13;

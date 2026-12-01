@@ -58,6 +58,11 @@ function partMa(type: string, o: Record<string, any> | undefined): number {
     case 'stepper': return o.on ? 240 * (Array.isArray(o.coils) ? o.coils.filter(Boolean).length / 2 : 1) : 0;
     case 'sr595': return o.on ? 0.1 + popcount(+o.q || 0) * 8 * clamp01(+o.b || 0) : 0;
     case 'pot': case 'joystick': return 0.5;
+    case 'pulse': return o.on ? 4 : 0;
+    case 'ph': return o.on ? 6 : 0;
+    case 'tds': return o.on ? 5 : 0;
+    case 'rtc': return o.on ? 0.2 : 0;
+    case 'mic': return o.on ? 4 : 0;
     default: return 0;
   }
 }

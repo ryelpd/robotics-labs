@@ -291,6 +291,49 @@ const ICONS: Record<PartType, React.ReactNode> = {
       <path d="M16 3.5v3.5M11.5 5l1.6 2.6M20.5 5l-1.6 2.6" opacity=".6" />
     </>
   ),
+  // ── paket sekolah ──
+  pulse: (
+    <>
+      <path d="M16 26.5S5 19.6 5 12.3A5.3 5.3 0 0 1 16 9.6a5.3 5.3 0 0 1 11 2.7c0 7.3-11 14.2-11 14.2z" />
+      <path d="M7.5 16h4.2l1.8-3.6 2.8 7 2-4.4h6.2" />
+    </>
+  ),
+  ph: (
+    <>
+      <path d="M12 3.5v8.5l-5.5 10.6A2.6 2.6 0 0 0 8.8 26.5h14.4a2.6 2.6 0 0 0 2.3-3.9L20 12V3.5" />
+      <path d="M10 3.5h12M9.4 19h13.2" />
+      <text x="16" y="24.6" textAnchor="middle" fontSize="6.4" fontWeight="700" stroke="none" fill="currentColor" fontFamily="sans-serif">pH</text>
+    </>
+  ),
+  tds: (
+    <>
+      <path d="M16 4s-8 9.2-8 14.4a8 8 0 0 0 16 0C24 13.2 16 4 16 4z" />
+      <circle cx="13" cy="18" r="1" fill="currentColor" />
+      <circle cx="18.5" cy="15.5" r="1" fill="currentColor" />
+      <circle cx="17.5" cy="21.5" r="1" fill="currentColor" />
+    </>
+  ),
+  solar: (
+    <>
+      <path d="M6 12h20l3 13H3z" />
+      <path d="M11.6 12l-1.6 13M20.4 12l1.6 13M4.6 18.5h22.8" />
+      <circle cx="24" cy="5.5" r="2.4" />
+      <path d="M19.8 5.5h-1.6M24 1.3v-0.1M28.2 5.5h0.1" opacity=".6" />
+    </>
+  ),
+  rtc: (
+    <>
+      <circle cx="16" cy="16" r="10.5" />
+      <path d="M16 9.5V16l4.2 2.6" />
+      <path d="M16 3v2.4M29 16h-2.4M16 29v-2.4M3 16h2.4" opacity=".6" />
+    </>
+  ),
+  mic: (
+    <>
+      <rect x="11.5" y="3.5" width="9" height="15" rx="4.5" />
+      <path d="M7.5 14.5a8.5 8.5 0 0 0 17 0M16 23v5M11.5 28h9" />
+    </>
+  ),
   button: (
     <>
       <rect x="6" y="18" width="20" height="7" rx="1.5" />

@@ -453,10 +453,27 @@ function boardMacros(board: string | undefined): Record<string, number> {
   return m;
 }
 
+/** jam "kompilasi" untuk __DATE__ / __TIME__ (test boleh menggantinya agar hasil tetap) */
+export const compileClock = { now: (): Date => new Date() };
+
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** __DATE__ = "Dec  1 2026", __TIME__ = "16:09:16" — waktu lokal komputer saat sketsa diunggah */
+function dateMacros(): Record<string, string> {
+  const d = compileClock.now();
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  return {
+    __DATE__: `${MON[d.getMonth()]} ${String(d.getDate()).padStart(2, ' ')} ${d.getFullYear()}`,
+    __TIME__: `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`,
+  };
+}
+
 export function lex(src: string, board?: string): LexResult {
   const macros = new Map<string, Macro>();
   for (const [k, v] of Object.entries(boardMacros(board))) {
     macros.set(k, { params: null, body: [{ t: 'num', v: String(v), n: v, f: false, line: 0 }] });
+  }
+  for (const [k, v] of Object.entries(dateMacros())) {
+    macros.set(k, { params: null, body: [{ t: 'str', v, n: 0, f: false, line: 0 }] });
   }
   const includes: string[] = [];
   const conds: Cond[] = [];

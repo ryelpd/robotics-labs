@@ -9,7 +9,9 @@ export type PartType =
   | LabPartType
   | 'mq2' | 'rain' | 'rfid' | 'hx711' | 'stepper' | 'touchpad' | 'sr595'
   // komponen dasar (Lab Listrik): dihitung penghitung rangkaian analog
-  | 'resistor' | 'ledbare' | 'lamp' | 'switch' | 'pushbtn' | 'cellpack' | 'capacitor' | 'diode' | 'ldrbare' | 'multimeter';
+  | 'resistor' | 'ledbare' | 'lamp' | 'switch' | 'pushbtn' | 'cellpack' | 'capacitor' | 'diode' | 'ldrbare' | 'multimeter'
+  // paket sekolah: sensor biologi/kimia/energi + RTC
+  | 'pulse' | 'ph' | 'tds' | 'solar' | 'rtc' | 'mic';
 
 /** komponen dasar yang dihitung oleh penghitung rangkaian analog (src/sim/analog.ts) */
 export const DISCRETE = new Set<PartType>(['resistor', 'ledbare', 'lamp', 'switch', 'pushbtn', 'cellpack', 'capacitor', 'diode', 'ldrbare', 'multimeter']);
@@ -745,6 +747,77 @@ export const CATALOG: Record<PartType, PartDef> = {
   },
   // alat praktikum fisika (gerbang cahaya, jatuh bebas, bandul, bangku optik) — catalog-fisika.ts
   ...CATALOG_FISIKA,
+  // ── paket sekolah: sensor biologi/kimia/energi + RTC ──
+  pulse: {
+    type: 'pulse', name: 'Sensor detak jantung (Pulse Sensor)', short: 'Detak Jantung', code: 'SNS-10', category: 'sensor',
+    desc: 'Sensor optik PPG: LED hijau menyinari ujung jari dan fotodiode membaca denyut aliran darah. Keluaran analog berbentuk gelombang dengan satu puncak tiap detak.',
+    size: [36, 24], height: 9,
+    pins: headerPins(-15.5, [
+      ['SIG', 'S', 'Sinyal analog (kabel ungu) — sambungkan ke A0', 'signal'],
+      ['VCC', '+', 'Daya 3,3–5 V (kabel merah)', 'power'],
+      ['GND', '−', 'Ground (kabel hitam)', 'gnd'],
+    ]),
+    props: { mode: 'istirahat', bpm: 72, noise: 0.2 },
+  },
+  ph: {
+    type: 'ph', name: 'Sensor pH PH-4502C + probe', short: 'Sensor pH', code: 'SNS-11', category: 'sensor',
+    desc: 'Probe kaca + modul penguat PH-4502C. Po ≈ 2,5 V di pH 7 dan turun ±0,18 V per kenaikan 1 pH (25 °C). Wajib dikalibrasi dengan larutan buffer.',
+    size: [70, 44], offset: [12, 0], height: 40,
+    pins: headerPins(-20.5, [
+      ['VCC', 'V+', 'Daya 5 V modul penguat', 'power'],
+      ['GND', 'G', 'Ground — sambung ke GND', 'gnd'],
+      ['PO', 'Po', 'Keluaran analog pH: ±2,5 V di pH 7, naik saat makin asam', 'signal'],
+    ]),
+    props: { sample: 'ledeng', temp: 27, offset: 0.05, naoh: 0 },
+  },
+  tds: {
+    type: 'tds', name: 'Sensor TDS (Gravity SEN0244)', short: 'Sensor TDS', code: 'SNS-12', category: 'sensor',
+    desc: 'Mengukur padatan terlarut (ppm) dari daya hantar listrik air. Keluaran 0–2,3 V; daya hantar naik ±2 % per °C sehingga perlu kompensasi suhu.',
+    size: [62, 40], offset: [10, 0], height: 40,
+    pins: headerPins(-18.5, [
+      ['VCC', '+', 'Daya 3,3–5,5 V', 'power'],
+      ['GND', '−', 'Ground — sambung ke GND', 'gnd'],
+      ['A', 'A', 'Keluaran analog 0–2,3 V — sambungkan ke A1', 'signal'],
+    ]),
+    props: { sample: 'ledeng', temp: 27 },
+  },
+  solar: {
+    type: 'solar', name: 'Panel surya mini 6 V 1 W + sensor tegangan', short: 'Panel Surya', code: 'PWR-02', category: 'daya',
+    desc: 'Panel polikristal 12 sel (Voc ±7,2 V, Isc ±190 mA) dengan resistor beban dan modul sensor tegangan (pembagi 1:5). Daya keluaran bergantung cahaya dan sudut panel.',
+    size: [84, 56], offset: [8, 0], height: 22,
+    pins: headerPins(-31.5, [
+      ['P', 'V+', 'Kutub (+) panel — tegangan di resistor beban', 'power'],
+      ['GND', '−', 'Kutub (−) panel — satukan dengan GND papan', 'gnd'],
+      ['S', 'S', 'Sinyal sensor tegangan = V panel ÷ 5 — sambungkan ke pin analog', 'signal'],
+    ]),
+    props: { tilt: 0, load: 47 },
+  },
+  rtc: {
+    type: 'rtc', name: 'Modul jam RTC DS3231 (ZS-042)', short: 'RTC DS3231', code: 'MOD-01', category: 'masukan',
+    desc: 'Jam waktu nyata presisi ±2 ppm dengan baterai CR2032: waktu tetap berjalan walau papan dimatikan. Alamat I²C 0x68 (EEPROM AT24C32 di 0x57).',
+    size: [40, 24], height: 12,
+    pins: headerPins(-17.5, [
+      ['32K', '32K', 'Keluaran 32 kHz — boleh tidak disambung', 'signal'],
+      ['SQW', 'SQW', 'Gelombang kotak / alarm — boleh tidak disambung', 'signal'],
+      ['SCL', 'SCL', 'Clock I²C — sambung ke SCL (A5 / D22)', 'signal'],
+      ['SDA', 'SDA', 'Data I²C — sambung ke SDA (A4 / D21)', 'signal'],
+      ['VCC', 'VCC', 'Daya 3,3–5 V', 'power'],
+      ['GND', 'GND', 'Ground — sambung ke GND', 'gnd'],
+    ]),
+    props: { time: '', battery: true, temp: 28 },
+  },
+  mic: {
+    type: 'mic', name: 'Sensor suara KY-038 (mikrofon)', short: 'Sensor Suara', code: 'SNS-13', category: 'sensor',
+    desc: 'Mikrofon elektret + penguat. AO = sinyal bunyi di sekitar VCC/2 (amplitudo makin besar makin keras); DO menjadi HIGH saat bunyi melewati ambang trimpot.',
+    size: [44, 18], offset: [2, 0], height: 14,
+    pins: headerPins(-18.5, [
+      ['AO', 'AO', 'Keluaran analog: bias VCC/2 ± amplitudo bunyi', 'signal'],
+      ['GND', 'G', 'Ground — sambung ke GND', 'gnd'],
+      ['VCC', '+', 'Daya 3,3–5 V', 'power'],
+      ['DO', 'DO', 'Keluaran digital: HIGH saat bunyi melewati ambang', 'signal'],
+    ]),
+    props: { db: 45, thr: 65, clap: 0 },
+  },
 };
 
 export const CATEGORY_LABEL: Record<Category, string> = {
@@ -761,11 +834,12 @@ export const CATEGORY_LABEL: Record<Category, string> = {
 export const PALETTE: { cat: Category; types: PartType[] }[] = [
   { cat: 'dasar', types: ['resistor', 'ledbare', 'lamp', 'switch', 'pushbtn', 'cellpack', 'capacitor', 'diode', 'ldrbare', 'multimeter'] },
   { cat: 'keluaran', types: ['led', 'rgb', 'buzzer', 'lcd', 'seg7', 'oled', 'neopixel', 'sr595'] },
-  { cat: 'masukan', types: ['button', 'pot', 'keypad', 'joystick', 'rfid', 'touchpad'] },
-  { cat: 'sensor', types: ['ultrasonic', 'ldr', 'dht', 'pir', 'ir', 'soil', 'mq2', 'rain', 'hx711'] },
+  { cat: 'masukan', types: ['button', 'pot', 'keypad', 'joystick', 'rfid', 'touchpad', 'rtc'] },
+  { cat: 'sensor', types: ['ultrasonic', 'ldr', 'dht', 'pir', 'ir', 'soil', 'mq2', 'rain', 'hx711', 'pulse', 'ph', 'tds', 'mic'] },
   { cat: 'aktuator', types: ['servo', 'motor', 'l298n', 'relay', 'pump', 'stepper'] },
   { cat: 'daya', types: ['battery'] },
   { cat: 'praktikum', types: LAB_PALETTE },
+  { cat: 'daya', types: ['battery', 'solar'] },
   { cat: 'papan', types: ['breadboard', 'esp32', 'uno'] },
 ];
 
