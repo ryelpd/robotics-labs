@@ -14,6 +14,12 @@ export const ARENA = {
 
 export const TRACK = { rx: 72, ry: 52, width: 8 };
 
+/**
+ * Misi yang memakai lapangan berpagar tanpa rintangan: robot mulai di (0, −52) menghadap dinding timur
+ * sejauh ±1 m, sehingga sonar membaca jarak yang berkurang tepat sebesar jarak tempuh (GLB/GLBB).
+ */
+export const WALLED_MISSIONS = new Set(['glb-glbb-mobil']);
+
 const WHEEL_R = 3.25;
 const WHEEL_TRACK = 13;
 const BODY_R = 9;

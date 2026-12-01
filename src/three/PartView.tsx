@@ -14,6 +14,7 @@ import { Battery, L298N, Motor, Servo, Ultrasonic } from './parts/Robot';
 import { Esp32 } from './parts/Esp32';
 import { Hx711Module, Mq2Module, RainModule, RfidModule, Sr595Module, StepperModule, TouchpadModule } from './parts/Extras';
 import { Uno } from './parts/Uno';
+import { FreefallModule, OptbenchModule, PendulumModule, PhotogateModule } from './parts/LabApparatus';
 
 const PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const TMP = new THREE.Vector3();
@@ -54,6 +55,10 @@ function Model({ part }: { part: PartInst }) {
     case 'stepper': return <StepperModule part={part} />;
     case 'touchpad': return <TouchpadModule part={part} />;
     case 'sr595': return <Sr595Module part={part} />;
+    case 'photogate': return <PhotogateModule part={part} />;
+    case 'freefall': return <FreefallModule part={part} />;
+    case 'pendulum': return <PendulumModule part={part} />;
+    case 'optbench': return <OptbenchModule part={part} />;
   }
 }
 

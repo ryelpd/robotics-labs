@@ -7,7 +7,7 @@ import { MISSIONS, missionById, type Mission } from './missions';
 import { normalizeMission } from './validate';
 import { CHALLENGES, type Challenge } from './challenges';
 import type { GradeResult } from '../core/grade';
-import { resetRobot, robot } from '../sim/robot';
+import { WALLED_MISSIONS, resetRobot, robot } from '../sim/robot';
 import { resetDrive } from '../sim/car';
 import { clearAnimatedWires, markWireAnimated } from './wireAnim';
 
@@ -36,6 +36,7 @@ function benchWorld(missionId: string) {
   robot.walls = false;
   robot.arena = missionId === 'robot-penghindar';
   robot.track = missionId === 'robot-line-follower';
+  if (WALLED_MISSIONS.has(missionId)) robot.track = robot.walls = true;
   resetRobot();
 }
 
@@ -102,7 +103,7 @@ export interface Wire {
 }
 
 export type Sel = { kind: 'part' | 'wire'; id: string } | null;
-export type Tab = 'steps' | 'code' | 'serial' | 'plotter' | 'logic';
+export type Tab = 'steps' | 'code' | 'serial' | 'plotter' | 'logic' | 'data';
 export type LogKind = 'out' | 'sys' | 'warn' | 'err';
 
 export interface LogLine {
