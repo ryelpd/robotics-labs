@@ -26,6 +26,11 @@ export interface SimConfig {
   light?: number;
   autoWire?: boolean;
   seed?: number;
+  /**
+   * Jam dunia (detik epoch UTC) yang dijawab server NTP tiruan ESP32. Bila diisi, jam dipatok ke
+   * nilai ini sehingga hasil getLocalTime() tetap (untuk test & penilai); bila kosong memakai jam nyata.
+   */
+  epoch?: number;
   onSerial?: (chunk: string) => void;
   onWarn?: (msg: string) => void;
   onWifiTx?: (info: { url: string; payload: string; count: number }) => void;
@@ -152,6 +157,10 @@ export class SimulationSession {
       },
     );
     if (config.seed !== undefined) this.rt.setSeed(config.seed);
+    if (config.epoch !== undefined) {
+      const epoch = config.epoch;
+      this.rt.wallClock = () => epoch;
+    }
 
     this.circuit = new Circuit(
       this.rt.board,
