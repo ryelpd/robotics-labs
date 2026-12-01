@@ -187,8 +187,8 @@ const BEHAVIOR: Partial<Record<PartType, Behavior>> = {
       if (vg !== null && vg < 1) {
         const b = x.c.board;
         const p = x.unoOut('SIG');
-        if (p >= 0 && b.toneHz[p] > 0) {
-          hz = b.toneHz[p];
+        if (p >= 0 && (b.toneHz[p] > 0 || b.toneLatch[p] > 0)) {
+          hz = b.toneHz[p] > 0 ? b.toneHz[p] : b.toneLatch[p];
           vol = 1;
         } else if (p >= 0 && b.pwm[p]) {
           hz = b.pwmHz[p] > 0 ? Math.min(20000, b.pwmHz[p]) : p === 5 || p === 6 ? 980 : 490;
@@ -1247,6 +1247,7 @@ export class Circuit implements IO {
       }
     }
     this.stepPhysics(dt, out);
+    this.board.toneLatch.fill(0);
   }
 
   /** umpan balik aktuator → sensor (tandon, suhu, gas, pakan) */

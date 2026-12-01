@@ -4,6 +4,7 @@ import { MISSIONS_C } from './missions-c';
 import { EXTRA_MISSIONS } from './missions-extra';
 import { MISSIONS_IOT } from './missions-iot';
 import { MISSIONS_ESP2 } from './missions-esp2';
+import { MISSIONS_P3 } from './missions-p3';
 
 export interface MissionPart {
   id: string;
@@ -2603,7 +2604,7 @@ void loop() {
 export const MISSIONS: Mission[] = (() => {
   const free = BASE_MISSIONS.filter((m) => m.level === 'Bebas');
   const guided = BASE_MISSIONS.filter((m) => m.level !== 'Bebas');
-  return [...guided, ...EXTRA_MISSIONS, ...MISSIONS_C, ...MISSIONS_IOT, ...MISSIONS_ESP2, ...free];
+  return [...guided, ...EXTRA_MISSIONS, ...MISSIONS_C, ...MISSIONS_IOT, ...MISSIONS_ESP2, ...MISSIONS_P3, ...free];
 })();
 
 export const missionById = (id: string): Mission => MISSIONS.find((m) => m.id === id) ?? MISSIONS[0];

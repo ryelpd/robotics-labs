@@ -61,6 +61,8 @@ export class Board {
   /** fade ledc yang sedang berjalan (perangkat keras, tanpa membebani sketsa) */
   fades = new Map<number, { t0: number; t1: number; v0: number; v1: number }>();
   toneHz = new Float32Array(MAX_PINS);
+  /** nada yang sempat berbunyi selama frame ini (agar bip yang sangat singkat tetap terdengar) */
+  toneLatch = new Float32Array(MAX_PINS);
   toneEnd = new Float64Array(MAX_PINS);
   /** lebar pulsa servo (µs), 0 = tidak ada servo */
   servoUs = new Float32Array(MAX_PINS);
@@ -120,6 +122,7 @@ export class Board {
     this.dac.fill(0);
     this.fades.clear();
     this.toneHz.fill(0);
+    this.toneLatch.fill(0);
     this.toneEnd.fill(0);
     this.servoUs.fill(0);
     this.avg.fill(0);
@@ -204,6 +207,7 @@ export class Board {
     this.touched[p] = 1;
     this.mode[p] = OUTPUT;
     this.toneHz[p] = hz;
+    this.toneLatch[p] = hz;
     this.toneEnd[p] = durMs > 0 ? t + durMs * 1000 : 0;
     this.pwm[p] = 1;
     this.set(p, 0.5, t);

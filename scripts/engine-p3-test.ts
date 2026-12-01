@@ -555,6 +555,17 @@ void loop(){ Serial.println(n); delay(500); }`, [p], w);
   check('interupsi tetap jalan bersama tugas FreeRTOS', last(s), '2');
 }
 
+
+// ───────── bip sangat singkat tetap terdengar ─────────
+{
+  const s = boot('uno', `void setup(){ pinMode(8, OUTPUT); }
+void loop(){ tone(8, 2000, 5); delay(1000); }`, [{ id: 'bz', type: 'buzzer' }], [{ a: 'uno.D8', b: 'bz.SIG' }, { a: 'uno.GND', b: 'bz.GND' }]);
+  s.step(0.016);
+  check('tone 5 ms (lebih pendek dari 1 frame) terdengar di frame itu', s.snapshot().parts.bz?.hz, 2000);
+  s.step(0.016);
+  check('… dan berhenti di frame berikutnya', s.snapshot().parts.bz?.hz, 0);
+}
+
 // @@LANJUT@@
 
 console.log(`\n${pass} lulus, ${fail} gagal`);
