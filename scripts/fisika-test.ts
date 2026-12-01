@@ -528,5 +528,14 @@ check('kurikulum fisika hanya untuk misi 65–72', Object.keys(CUR_FISIKA).sort(
   check('72: tanpa peringatan', [a.warn, b.warn], [[], []]);
 }
 
+// ── judul kolom tercetak sebelum Rekam tetap dipakai ──
+{
+  const log = new DataLog();
+  log.watchHeader('Mulai\nvolume_');
+  log.watchHeader('mL,pH\n');
+  log.addLine('1.5,3.2', 0.1);
+  check('Data: judul dari potongan Serial sebelum merekam dipakai', log.cols, ['volume_mL', 'pH']);
+}
+
 console.log(`\n${pass} lulus, ${fail} gagal`);
 process.exit(fail ? 1 : 0);

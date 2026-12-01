@@ -270,6 +270,21 @@ export class DataLog {
     return true;
   }
 
+  /** saat tidak merekam: tetap ingat baris judul kolom terakhir (sketsa biasanya mencetaknya sekali di setup) */
+  private watchBuf = '';
+  watchHeader(text: string) {
+    const all = this.watchBuf + text;
+    const parts = all.split('\n');
+    this.watchBuf = (parts.pop() ?? '').slice(-200);
+    for (const line of parts) {
+      const p = parseDataLine(line.replace(/\r$/, ''));
+      if (p?.kind !== 'header') continue;
+      this.header = p.names.filter((n) => n !== T_COL);
+      if (!this.rows.length) this.cols = [...this.header];
+      this.version++;
+    }
+  }
+
   /** potongan teks Serial (bisa tanpa akhir baris) pada waktu `t` detik */
   feed(chunk: string, t: number) {
     let start = 0;

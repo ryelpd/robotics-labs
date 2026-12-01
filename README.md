@@ -33,18 +33,32 @@
   - **FreeRTOS**: `xTaskCreate`/`xTaskCreatePinnedToCore`, `vTaskDelay`, `vTaskDelete`, mutex/semaphore, dan antrean (`xQueueSend/Receive`) — tugas berjalan bersamaan dengan jam masing-masing.
   - **Debugger langkah demi langkah**: klik nomor baris untuk memasang titik henti; simulasi berhenti di baris itu dan panel menampilkan variabel lokal & global. Tombol Lanjut (F8), Langkah (F11), Langkah lewati (F10), Keluar (Shift+F11), Jeda — juga di dalam ISR dan tugas FreeRTOS.
   - **Tab Logika** (penganalisis logika): bentuk sinyal tiap pin terhadap waktu — PWM, pulsa servo, nada, shiftOut — dengan pengukuran frekuensi, duty, dan lebar pulsa.
-- **33 Komponen & Modul**
+- **Paket Sekolah (SD · SMP · SMA, Kurikulum Merdeka)**
+  - **Lab Listrik**: komponen dasar (resistor bergelang warna, LED tanpa modul yang bisa putus, lampu pijar, saklar, tombol taktil, baterai 1,5–9 V, kapasitor elektrolit, dioda, LDR) dihitung oleh **penghitung rangkaian analog** (analisis nodal + Newton untuk dioda + langkah waktu kapasitor), lengkap dengan **multimeter** (V, mA, Ω, uji sambung; sekring bisa putus).
+  - **Lab Data**: tab *Data* merekam angka dari Serial → tabel, grafik X–Y, regresi linear (R²), kolom turunan (x², 1/x², ln x), statistik, ekspor CSV.
+  - **Alat praktikum fisika** berwaktu-tepat mikrodetik: gerbang cahaya, tabung jatuh bebas (Bumi/Bulan/Mars), bandul, bangku optik.
+  - **Sensor biologi, kimia & energi**: detak jantung (PPG), pH (PH-4502C, larutan & titrasi), TDS, panel surya, RTC DS3231 (`RTClib`), sensor suara KY-038.
+  - **Mode Blok** (Google Blockly, bahasa Indonesia) yang menghasilkan C++ — untuk SD/SMP dan mapel Koding & KA; bisa beralih ke mode teks.
+  - **Perangkat guru**: filter jenjang & mapel, **LKPD** siap cetak (A4/PDF), **kuis** per misi, dan **Mode Kelas** tanpa server (tautan tugas → kode hasil siswa → rekap & CSV; bukan anti-curang).
+- **53 Komponen & Modul**
   - **Papan**: Arduino Uno R3, ESP32 DevKit V1, Breadboard 280 lubang.
   - **Keluaran**: LED 5 mm, LED RGB, Buzzer Piezo (WebAudio), LCD 16×2 I²C, 7-Segment 4-Digit (TM1637), OLED 128×64 I²C (SSD1306), Cincin NeoPixel 12-LED (WS2812B).
   - **Masukan**: Tombol tekan, Potensiometer 10 kΩ, Keypad Matriks 4×4, Joystick Analog 2-Sumbu (KY-023), Pembaca RFID RC522 (SPI, kartu virtual), Pelat Sentuh Logam (pin sentuh ESP32).
   - **Register geser**: Modul 74HC595 + 8 LED.
+  - **Komponen dasar**: Resistor, LED 5 mm, Lampu pijar, Saklar geser, Tombol taktil, Baterai praktikum, Kapasitor elektrolit, Dioda 1N4007, LDR, Multimeter digital.
+  - **Alat praktikum**: Gerbang cahaya, Tabung jatuh bebas, Bandul sederhana, Bangku optik.
+  - **Sensor sekolah**: Pulse Sensor, Sensor pH, Sensor TDS, Panel surya mini, RTC DS3231, Sensor suara KY-038.
   - **Sensor**: Ultrasonik (HC-SR04), Sensor Cahaya (LDR), Suhu & Kelembapan (DHT11), Sensor Gerak PIR (HC-SR501), Sensor Garis IR (TCRT5000), Pot Bunga & Sensor Kelembapan Tanah (YL-69), Sensor Gas MQ-2 (dengan masa pemanasan), Sensor Hujan (FC-37 + LM393), Timbangan Load Cell + HX711.
   - **Aktuator & Daya**: Servo SG90/MG996R (berbagai horn), Motor Gir TT + Roda, Driver Motor L298N, Relay 1-Channel 5V (`COM/NO/NC`), Pompa Air Mini 5V, Motor Stepper 28BYJ-48 + ULN2003, Kotak Baterai 4×AA.
-- **56 Skenario Terpandu + Mode Eksperimen Bebas**
+- **94 Skenario Terpandu + Mode Eksperimen Bebas**
   - Mulai dari *Halo, LED*, *Lampu Lalu Lintas*, *Piano Mini*, hingga *Robot Penghindar Rintangan*, *Robot Pengikut Garis (Line Follower)*, *Kunci Brankas Pintar*, *Stasiun Cuaca IoT (ESP32)*, *Smart Greenhouse IoT*, dan *Penyiram Pot Bunga Otomatis*.
   - IoT (47–49): *Saklar Lampu lewat Web*, *Dashboard MQTT Rumah*, *Papan Info Cuaca (JSON)*.
   - Fitur ESP32 (50–52): *Lampu Tidur Sentuh* (touch + ledc + Preferences), *Sensor Suhu Hemat Baterai* (deep sleep), *Jam Alarm Internet* (NTP + LCD).
   - Paket 3 (53–56): *Lampu Berjalan 74HC595* (shiftOut + interupsi), *Remote Rumah via Bluetooth*, *Bel Nirkabel ESP-NOW*, *Multitasking FreeRTOS*.
+  - Lab Listrik (57–64): LED & resistor, seri vs paralel, Hukum Ohm (grafik V–I), karakteristik I–V LED, pembagi tegangan & LDR, pull-down & pull-up, pengisian kapasitor RC, dioda.
+  - Praktikum fisika & matematika (65–72): mengukur g, bandul, GLB/GLBB, pendinginan Newton, intensitas cahaya, frekuensi nada, kalibrasi sensor, statistik data.
+  - SD & berpikir komputasional (73–84): lampu kedip, lalu lintas mini, alarm pintu, piano do-re-mi, termometer warna, kuis tombol (Mode Blok), bilangan biner, Morse, sandi Caesar, bubble sort, if-else bertingkat, pola perulangan.
+  - Proyek P5 & sains (85–94): bel sekolah otomatis, hidroponik pintar, detak jantung, panel surya, titrasi asam-basa, kebisingan kelas, line follower PID, klasifikasi air layak minum, jam meja RTC, penghitung pengunjung perpustakaan.
   - Skenario dunia nyata (31–46): *Monitor Tandon Air*, *Inkubator Telur*, *Lampu Koridor Hemat Energi*, *Alarm Rumah dengan PIN*, *Penyeberangan untuk Tunanetra*, *Kipas Termostat*, *Timer Dapur*, *Lengan Pan-Tilt*, *Peringatan Dini Banjir (ESP32)*, *Bel Pintu Pintar (ESP32)*, *Saklar Lampu Jarak Jauh (ESP32)*, *Detektor Kebocoran Gas LPG*, *Atap Jemuran Otomatis*, *Absensi RFID*, *Dispenser Pakan*, dan *Tirai Jendela Otomatis*.
 - **Mode Tantangan dengan Penilaian Otomatis**
   - 12 tantangan pemrograman bernilai (T1–T12): kedipan tepat 2 Hz, SOS Morse, jadwal lampu lalu lintas, peredup terbalik, sensor parkir 3 zona, termometer dengan peringatan, penghitung tombol (deteksi tepi), servo penyapu, kirim data cuaca ESP32 (JSON + `millis()`), sensor hemat baterai (deep sleep), lampu sentuh pintar (touch + ledc + Preferences), dan jadwal lampu teras (NTP).
@@ -106,6 +120,11 @@ Aplikasi akan berjalan di `http://127.0.0.1:5173/` (atau port berikutnya jika su
 | `npm run test:car` | Test Mode Mobil: pagar dunia, setir manual, line follower & penghindar di dunia 3D (`scripts/car-test.ts`) |
 | `npm run test:worlds` | Test Mode Dunia: tiap dunia dijalankan bersama sketsa misinya, termasuk sketsa yang sengaja salah (`scripts/worlds-test.ts`, `world-a-test.ts`, `world-b-test.ts`, `world-c-test.ts`) |
 | `npm run test:debug` | Test debugger: titik henti, langkah, variabel, ISR & tugas FreeRTOS (`scripts/debugger-test.ts`) |
+| `npm run test:listrik` | Test Lab Listrik: penghitung rangkaian, multimeter, misi 57–64 (`scripts/listrik-test.ts`) |
+| `npm run test:fisika` | Test alat praktikum, tab Data, misi 65–72 (`scripts/fisika-test.ts`) |
+| `npm run test:blocks` | Test Mode Blok & misi 73–84 (`scripts/blocks-test.ts`) |
+| `npm run test:p5` | Test sensor sekolah, RTClib, misi 85–94 (`scripts/p5-test.ts`) |
+| `npm run test:guru` | Test data kurikulum, filter, kode tugas & hasil Mode Kelas (`scripts/guru-test.ts`) |
 | `npm run test:iot` | Test jaringan tiruan, sanitasi HTML, pustaka ESP32 IoT, Paket 2 & 3, dan misi 47–56 (`scripts/net-test.ts`, `iot-engine-test.ts`, `iot-missions-test.ts`, `esp32-p2-test.ts`, `esp2-missions-test.ts`, `engine-p3-test.ts`, `p3-missions-test.ts`) |
 | `npm run test:logic` | Test perekam & pengukuran tab Logika (`scripts/logic-test.ts`) |
 | `npm run test:challenges` | Test penilai: solusi acuan 100%, kode awal & varian salah gagal (`scripts/challenges-test.ts`) |

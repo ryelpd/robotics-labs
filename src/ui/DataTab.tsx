@@ -193,8 +193,11 @@ export default function DataTab({ sim }: { sim: typeof SimCtl }) {
   useEffect(() => {
     if (!rec.tapped) {
       rec.tapped = true;
+      // judul kolom yang sudah tercetak sebelum tab ini dibuka
+      rec.log.watchHeader(sim.snapshot().serial);
       tapSerial(sim.rt, (s, t) => {
         if (rec.on) rec.log.feed(s, t);
+        else rec.log.watchHeader(s);
       });
     }
     // perbarui tampilan paling cepat 4× per detik (perekaman sendiri tidak menyentuh React)
