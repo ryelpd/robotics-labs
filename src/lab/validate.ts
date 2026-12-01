@@ -121,5 +121,6 @@ export function normalizeMission(input: unknown): Mission {
     runHint: str(input.runHint),
     tryIt: strList(input.tryIt),
     learn: strList(input.learn),
+    ...(typeof input.blocks === 'string' && input.blocks.length <= MAX_CODE * 4 ? { blocks: input.blocks } : {}),
   };
 }

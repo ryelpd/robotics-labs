@@ -1576,7 +1576,7 @@ void loop() {
     ],
     learn: [
       'Polling: perangkat bertanya ke server secara berkala karena server tidak bisa “menghubungi” ESP32 di balik router rumah.',
-      'indexOf() mencari potongan teks; memeriksa "OFF" lebih dulu mencegah salah baca karena "OFF" dan "ON" sama-sama berawalan O.',
+      'indexOf() mencari potongan teks di mana saja dalam balasan; bila balasan bisa memuat kedua kata (mis. "ON->OFF"), urutan pemeriksaan menentukan hasilnya — periksa "OFF" lebih dulu agar lampu memilih keadaan aman.',
       'Jeda polling adalah tawar-menawar antara kecepatan respons dan hemat kuota/daya.',
       'Untuk JSON yang rumit gunakan pustaka ArduinoJson; indexOf() cukup untuk perintah sederhana.',
     ],

@@ -12,8 +12,11 @@ import { Breadboard } from './parts/Breadboard';
 import { LcdModule, OledModule, Seg7Module } from './parts/Displays';
 import { Battery, L298N, Motor, Servo, Ultrasonic } from './parts/Robot';
 import { Esp32 } from './parts/Esp32';
+import { CapacitorPart, CellPackPart, DiodePart, LampPart, LdrBarePart, LedBarePart, MultimeterPart, PushBtnPart, ResistorPart, SwitchPart } from './parts/Dasar';
 import { Hx711Module, Mq2Module, RainModule, RfidModule, Sr595Module, StepperModule, TouchpadModule } from './parts/Extras';
 import { Uno } from './parts/Uno';
+import { FreefallModule, OptbenchModule, PendulumModule, PhotogateModule } from './parts/LabApparatus';
+import { MicModule, PhModule, PulseModule, RtcModule, SolarModule, TdsModule } from './parts/Sekolah';
 
 const PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const TMP = new THREE.Vector3();
@@ -54,6 +57,26 @@ function Model({ part }: { part: PartInst }) {
     case 'stepper': return <StepperModule part={part} />;
     case 'touchpad': return <TouchpadModule part={part} />;
     case 'sr595': return <Sr595Module part={part} />;
+    case 'resistor': return <ResistorPart part={part} />;
+    case 'ledbare': return <LedBarePart part={part} />;
+    case 'lamp': return <LampPart part={part} />;
+    case 'switch': return <SwitchPart part={part} />;
+    case 'pushbtn': return <PushBtnPart part={part} />;
+    case 'cellpack': return <CellPackPart part={part} />;
+    case 'capacitor': return <CapacitorPart part={part} />;
+    case 'diode': return <DiodePart />;
+    case 'ldrbare': return <LdrBarePart />;
+    case 'multimeter': return <MultimeterPart part={part} />;
+    case 'photogate': return <PhotogateModule part={part} />;
+    case 'freefall': return <FreefallModule part={part} />;
+    case 'pendulum': return <PendulumModule part={part} />;
+    case 'optbench': return <OptbenchModule part={part} />;
+    case 'pulse': return <PulseModule part={part} />;
+    case 'ph': return <PhModule part={part} />;
+    case 'tds': return <TdsModule part={part} />;
+    case 'solar': return <SolarModule part={part} />;
+    case 'rtc': return <RtcModule part={part} />;
+    case 'mic': return <MicModule part={part} />;
   }
 }
 

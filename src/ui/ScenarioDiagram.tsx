@@ -270,6 +270,41 @@ function partGlyph(p: MissionPart) {
           <rect x={-3} y={-6} width={14} height={12} rx={1.5} fill="#38bdf8" stroke="#1d2350" strokeWidth={1} />
         </g>
       );
+    case 'resistor':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#f3efe4" stroke="#1d2350" strokeWidth={1.1} />
+          <rect x={-6} y={-2.5} width={12} height={5} rx={2} fill="#e0c898" stroke="#1d2350" strokeWidth={0.8} />
+        </g>
+      );
+    case 'ledbare':
+    case 'lamp':
+    case 'switch':
+    case 'pushbtn':
+    case 'capacitor':
+    case 'diode':
+    case 'ldrbare':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#f3efe4" stroke="#1d2350" strokeWidth={1.1} />
+          <circle cx={0} cy={0} r={Math.min(w, d) / 3.2} fill={p.type === 'ledbare' ? '#ef4444' : p.type === 'lamp' ? '#fde68a' : p.type === 'capacitor' ? '#1d4ed8' : '#334155'} stroke="#1d2350" strokeWidth={0.8} />
+        </g>
+      );
+    case 'cellpack':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#1f2937" stroke="#1d2350" strokeWidth={1.2} />
+          <rect x={x0 + 4} y={-4} width={w - 8} height={8} rx={2} fill="#2a7d3c" />
+        </g>
+      );
+    case 'multimeter':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={4} fill="#f2c21c" stroke="#1d2350" strokeWidth={1.4} />
+          <rect x={x0 + 5} y={y0 + 6} width={w - 10} height={20} rx={2} fill="#b9c7a8" stroke="#1d2350" strokeWidth={0.8} />
+          <circle cx={0} cy={6} r={10} fill="#24262a" />
+        </g>
+      );
     case 'sr595':
       return (
         <g>
@@ -278,6 +313,41 @@ function partGlyph(p: MissionPart) {
           {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
             <circle key={i} cx={-13 + i * 4.4} cy={7} r={1.6} fill="#ef4444" stroke="#1d2350" strokeWidth={0.6} />
           ))}
+        </g>
+      );
+    case 'photogate':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#14532d" stroke="#1d2350" strokeWidth={1.2} />
+          <path d="M-4 -10h20v20h-20v-6h14v-8h-14z" fill="#1e293b" stroke="#1d2350" strokeWidth={1} />
+          <line x1={0} y1={0} x2={10} y2={0} stroke="#ef4444" strokeWidth={1} strokeDasharray="1.5 1.5" />
+        </g>
+      );
+    case 'freefall':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={3} fill="#334155" stroke="#1d2350" strokeWidth={1.4} />
+          <circle cx={0} cy={0} r={9} fill="#cfe8ff" stroke="#1d2350" strokeWidth={1.2} />
+          <circle cx={0} cy={0} r={3.5} fill="#94a3b8" stroke="#1d2350" strokeWidth={0.8} />
+          <circle cx={22} cy={-18} r={3} fill="#cbd5e1" stroke="#1d2350" strokeWidth={0.8} />
+        </g>
+      );
+    case 'pendulum':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={3} fill="#334155" stroke="#1d2350" strokeWidth={1.4} />
+          <line x1={0} y1={-6} x2={14} y2={-6} stroke="#efe9dc" strokeWidth={1.2} />
+          <circle cx={14} cy={-6} r={5} fill="#d9a441" stroke="#1d2350" strokeWidth={1} />
+          <circle cx={30} cy={-20} r={3} fill="#cbd5e1" stroke="#1d2350" strokeWidth={0.8} />
+        </g>
+      );
+    case 'optbench':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={3} fill="#e2e8f0" stroke="#1d2350" strokeWidth={1.4} />
+          <rect x={-94} y={-4} width={204} height={8} rx={1.5} fill="#94a3b8" stroke="#1d2350" strokeWidth={0.8} />
+          <circle cx={-84} cy={0} r={7} fill="#fde68a" stroke="#1d2350" strokeWidth={1} />
+          <rect x={-48} y={-7} width={9} height={14} rx={1.5} fill="#1e293b" />
         </g>
       );
     case 'touchpad':
@@ -331,6 +401,54 @@ function partGlyph(p: MissionPart) {
           {[0, 1, 2, 3].map((i) => (
             <circle key={i} cx={-14 + i * 3} cy={-10} r={1.1} fill="#ef4444" />
           ))}
+        </g>
+      );
+    // ── paket sekolah ──
+    case 'pulse':
+      return (
+        <g>
+          <rect x={-19} y={-6} width={8} height={12} rx={1} fill="#1f2937" stroke="#1d2350" strokeWidth={1} />
+          <line x1={-11} y1={0} x2={-1} y2={0} stroke="#7c3aed" strokeWidth={2.4} />
+          <circle cx={7} cy={0} r={8.5} fill="#6b21a8" stroke="#1d2350" strokeWidth={1.3} />
+          <path d="M1 0h3l1.6-3.4 2.2 6 1.6-2.6h3" fill="none" stroke="#fda4af" strokeWidth={1.2} />
+        </g>
+      );
+    case 'ph':
+    case 'tds':
+      return (
+        <g>
+          <rect x={p.type === 'ph' ? -23 : -21.5} y={p.type === 'ph' ? -11 : -9} width={p.type === 'ph' ? 30 : 26} height={p.type === 'ph' ? 22 : 18} rx={2} fill="#1d4ed8" stroke="#1d2350" strokeWidth={1.3} />
+          <circle cx={p.type === 'ph' ? 32 : 27} cy={0} r={12} fill="#dbeafe" stroke="#1d2350" strokeWidth={1.3} />
+          <circle cx={p.type === 'ph' ? 32 : 27} cy={0} r={3} fill="#1c1c1f" />
+          <text x={p.type === 'ph' ? -8 : -8.5} y={3} textAnchor="middle" fontSize={7} fontWeight={700} fill="#fff" fontFamily="monospace">
+            {p.type === 'ph' ? 'pH' : 'TDS'}
+          </text>
+        </g>
+      );
+    case 'solar':
+      return (
+        <g>
+          <rect x={-34} y={-11} width={12} height={22} rx={1.5} fill="#14532d" stroke="#1d2350" strokeWidth={1.1} />
+          <rect x={-15} y={-23} width={64} height={46} rx={2} fill="#1e3a8a" stroke="#1d2350" strokeWidth={1.4} />
+          {[1, 2, 3].map((i) => <line key={`v${i}`} x1={-15 + i * 16} y1={-23} x2={-15 + i * 16} y2={23} stroke="#cbd5e1" strokeWidth={0.8} />)}
+          {[1, 2].map((i) => <line key={`h${i}`} x1={-15} y1={-23 + i * 15.3} x2={49} y2={-23 + i * 15.3} stroke="#cbd5e1" strokeWidth={0.8} />)}
+        </g>
+      );
+    case 'rtc':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#1d4ed8" stroke="#1d2350" strokeWidth={1.3} />
+          <circle cx={9} cy={4} r={9.5} fill="#cfd3d8" stroke="#1d2350" strokeWidth={1.1} />
+          <rect x={-2} y={-8} width={10} height={6} rx={0.8} fill="#18191b" />
+          <text x={9} y={7} textAnchor="middle" fontSize={5} fontWeight={700} fill="#1d2350" fontFamily="monospace">CR2032</text>
+        </g>
+      );
+    case 'mic':
+      return (
+        <g>
+          <rect x={-19} y={-8} width={34} height={16} rx={1.5} fill="#b91c1c" stroke="#1d2350" strokeWidth={1.3} />
+          <circle cx={19} cy={0} r={5} fill="#c8ccd2" stroke="#1d2350" strokeWidth={1.1} />
+          <path d="M26 -5q4 5 0 10M29 -8q6 8 0 16" fill="none" stroke="#2b9be0" strokeWidth={1.1} />
         </g>
       );
     default:

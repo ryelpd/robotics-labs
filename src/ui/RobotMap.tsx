@@ -1,7 +1,7 @@
 // Peta lintasan: robot virtual beroda dua yang digerakkan motor di meja.
 import { useEffect, useRef, useState } from 'react';
 import { useLab } from '../lab/store';
-import { ARENA, resetRobot, robot, ROBOT_DIM, TRACK } from '../sim/robot';
+import { ARENA, isTrackMission, resetRobot, robot, ROBOT_DIM, TRACK, WALLED_MISSIONS } from '../sim/robot';
 import { IcRotate } from './icons';
 
 const SIZE = 208;
@@ -12,7 +12,8 @@ function draw(ctx: CanvasRenderingContext2D, dpr: number, hasSonar: boolean) {
   ctx.clearRect(0, 0, W, W);
   const arena = robot.arena;
   const track = robot.track;
-  const scale = arena ? (W - 14) / (ARENA.half * 2) : track ? (W - 22) / (TRACK.rx * 2) : 0.95;
+  const walled = track && robot.walls;
+  const scale = arena || walled ? (W - 14) / (ARENA.half * 2) : track ? (W - 22) / (TRACK.rx * 2) : 0.95;
   const cx = arena || track ? 0 : robot.x;
   const cy = arena || track ? 0 : robot.y;
   const sx = (x: number) => W / 2 + (x - cx) * scale;
@@ -38,6 +39,13 @@ function draw(ctx: CanvasRenderingContext2D, dpr: number, hasSonar: boolean) {
     ctx.stroke();
   }
 
+  if (walled) {
+    // lapangan berpagar (Mode Mobil / GLB-GLBB): dinding tanpa rintangan
+    const h = ARENA.half;
+    ctx.strokeStyle = '#1d2350';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sx(-h), sy(h), 2 * h * scale, 2 * h * scale);
+  }
   if (arena) {
     const h = ARENA.half;
     ctx.strokeStyle = '#1d2350';
@@ -150,9 +158,10 @@ export function RobotMap() {
 
   useEffect(() => {
     const onArena = missionId === 'robot-penghindar';
-    const onTrack = missionId === 'robot-line-follower';
+    const onTrack = isTrackMission(missionId) || WALLED_MISSIONS.has(missionId);
     robot.arena = onArena;
     robot.track = onTrack;
+    if (WALLED_MISSIONS.has(missionId)) robot.walls = true;
     setArena(onArena);
     setTrack(onTrack);
     resetRobot();

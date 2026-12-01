@@ -18,8 +18,13 @@
     "test:iot": "tsx scripts/net-test.ts && tsx scripts/iot-engine-test.ts && tsx scripts/iot-missions-test.ts && tsx scripts/esp32-p2-test.ts && tsx scripts/esp2-missions-test.ts && tsx scripts/engine-p3-test.ts && tsx scripts/p3-missions-test.ts",
     "test:logic": "tsx scripts/logic-test.ts",
     "test:debug": "tsx scripts/debugger-test.ts",
+    "test:listrik": "tsx scripts/listrik-test.ts",
     "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.lib.json",
-    "test": "npm run typecheck && npm run test:sim && npm run test:core && npm run test:components && npm run test:missions && npm run test:challenges && npm run test:car && npm run test:worlds && npm run test:iot && npm run test:logic && npm run test:debug"
+    "test:guru": "tsx scripts/guru-test.ts",
+    "test:blocks": "tsx scripts/blocks-test.ts",
+    "test:fisika": "tsx scripts/fisika-test.ts",
+    "test:p5": "tsx scripts/p5-test.ts",
+    "test": "npm run typecheck && npm run test:sim && npm run test:core && npm run test:components && npm run test:missions && npm run test:challenges && npm run test:car && npm run test:worlds && npm run test:iot && npm run test:logic && npm run test:debug && npm run test:listrik && npm run test:guru && npm run test:blocks && npm run test:fisika && npm run test:p5"
   },
   "exports": {
     "./core": {
@@ -49,6 +54,7 @@
     "@lezer/highlight": "^1.2.5",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
+    "blockly": "^13.4.0",
     "gsap": "^3.15.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

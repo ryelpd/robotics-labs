@@ -7,11 +7,15 @@ import { live, sim } from '../sim/sim';
 import { IcCheck, IcEye, IcPlay, IcRotate, IcSend, IcTrash, IcWand } from './icons';
 import { ChallengePanel } from './ChallengePanel';
 import { worldForMission } from '../sim/worlds';
+import { GuruSteps } from './guru/GuruSteps';
+import { BlockArea, BlockModeBar } from './BlockMode';
 
 // CodeMirror dimuat terpisah (hanya dibutuhkan di meja kerja).
 const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
 // Penganalisis logika dimuat saat tabnya dibuka pertama kali.
 const LogicTab = lazy(() => import('./LogicTab'));
+// Lab Data (rekam, grafik X–Y, regresi, statistik) dimuat saat tabnya dibuka pertama kali.
+const DataTab = lazy(() => import('./DataTab'));
 
 const LEVEL_CLASS: Record<string, string> = { Pemula: 'lv-1', Menengah: 'lv-2', Lanjut: 'lv-3', Bebas: 'lv-0' };
 
@@ -179,6 +183,7 @@ function StepsTab() {
           </ul>
         </>
       )}
+      {!inChallenge && !customMission && <GuruSteps missionId={m.id} />}
     </div>
   );
 }
@@ -200,6 +205,10 @@ function CodeTab() {
   const missionId = useLab((s) => s.missionId);
   const readonly = useLab((s) => s.embed.active && s.embed.readonly);
   const fileRef = useRef<HTMLInputElement>(null);
+  // Mode Blok
+  const codeMode = useLab((s) => s.codeMode);
+  const [showCpp, setShowCpp] = useState(true);
+  const [blocksFull, setBlocksFull] = useState(false);
 
   const copyCode = async () => {
     try {
@@ -215,7 +224,7 @@ function CodeTab() {
       <div className="strip">
         <span className="file">sketsa.ino</span>
         <span className="strip-note">
-          {running && stale ? 'kode berubah — unggah ulang' : readonly ? 'Arduino C++ · hanya-baca' : 'Arduino C++'}
+          {running && stale ? 'kode berubah — unggah ulang' : readonly ? 'Arduino C++ · hanya-baca' : codeMode === 'blok' ? 'dari blok' : 'Arduino C++'}
         </span>
         <div className="code-actions">
           <button className="link" onClick={copyCode} title="Salin seluruh kode">Salin</button>
@@ -252,9 +261,13 @@ function CodeTab() {
           )}
         </div>
       </div>
-      <Suspense fallback={<div className="editor-loading">Memuat editor…</div>}>
-        <CodeEditor />
-      </Suspense>
+      <BlockModeBar showCode={showCpp} onToggleCode={() => setShowCpp((v) => !v)} onExpand={() => setBlocksFull(true)} />
+      {codeMode === 'blok' && <BlockArea expanded={blocksFull} onCollapse={() => setBlocksFull(false)} />}
+      <div className={codeMode === 'blok' ? `dvb-codepane is-blok${showCpp || blocksFull ? '' : ' is-hidden'}${blocksFull ? ' is-solo' : ''}` : 'dvb-codepane'}>
+        <Suspense fallback={<div className="editor-loading">Memuat editor…</div>}>
+          <CodeEditor />
+        </Suspense>
+      </div>
       {error && (
         <div className="errbox" role="alert">
           <b>Baris {error.line}</b>
@@ -507,6 +520,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'serial', label: 'Serial' },
   { id: 'plotter', label: 'Plotter' },
   { id: 'logic', label: 'Logika' },
+  { id: 'data', label: 'Data' },
 ];
 
 export function SidePanel() {
@@ -555,6 +569,11 @@ export function SidePanel() {
         {tab === 'logic' && (
           <Suspense fallback={<div className="editor-loading">Memuat penganalisis logika…</div>}>
             <LogicTab sim={sim} live={live} />
+          </Suspense>
+        )}
+        {tab === 'data' && (
+          <Suspense fallback={<div className="editor-loading">Memuat Lab Data…</div>}>
+            <DataTab sim={sim} />
           </Suspense>
         )}
       </div>

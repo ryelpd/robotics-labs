@@ -5,7 +5,7 @@ import { audio } from './audio';
 import { Circuit } from './circuit';
 import { compile, Interp } from './interp';
 import { SketchError } from './lexer';
-import { resetRobot, robot, stepRobot } from './robot';
+import { WALLED_MISSIONS, isTrackMission, resetRobot, robot, stepRobot } from './robot';
 import { manualRpm, resetDrive } from './car';
 import { WorldRunner, type WorldPart } from './world';
 import { worldById } from './worlds';
@@ -133,6 +133,7 @@ class Sim {
       },
     });
     world.physReset = (id) => this.circuit.physReset(id);
+    this.circuit.alert = (msg, key) => this.rt.warn(msg, 'lab:' + key);
     loadNvs(this.rt);
     this.savedNvs = this.rt.nvsVersion;
     this.debug.subscribe(() => {
@@ -167,10 +168,13 @@ class Sim {
       if (s.wires !== p.wires || s.order !== p.order) this.rebuild();
       if (s.missionId !== p.missionId) {
         this.stop();
-        robot.track = s.missionId === 'robot-line-follower';
+        robot.track = isTrackMission(s.missionId) || WALLED_MISSIONS.has(s.missionId);
+        if (WALLED_MISSIONS.has(s.missionId)) robot.walls = true;
+        else if (WALLED_MISSIONS.has(p.missionId)) robot.walls = false;
         if (robot.track) robot.arena = false;
         resetRobot();
         live.parts = {};
+        this.circuit.school.reset();
       }
       if (s.sound !== p.sound) audio.setMuted(!s.sound);
     });
@@ -468,7 +472,10 @@ class Sim {
       live.esp32.tx = now < this.wifiTxUntil ? 1 : 0;
       live.esp32.sleep = this.rt.sleep.active ? 1 : 0;
       const parts = s.order.map((id) => s.parts[id]).filter(Boolean) as { id: string; type: string; props: Record<string, any> }[];
-      if (!frozen) this.power.add(simDt, estimatePower(this.rt, true, parts as any, live.parts, (id) => this.circuit.fromBattery(id), now < this.wifiTxUntil));
+      if (!frozen) {
+        const pw = estimatePower(this.rt, true, parts as any, live.parts, (id) => this.circuit.fromBattery(id), now < this.wifiTxUntil);
+        this.power.add(simDt, { ...pw, ma: pw.ma + this.circuit.analog.supplyMa });
+      }
       if (this.rt.events.length) {
         this.flush();
         for (const e of this.rt.events.splice(0)) s.pushLog('sys', e.msg);

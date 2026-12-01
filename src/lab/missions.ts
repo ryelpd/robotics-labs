@@ -5,6 +5,10 @@ import { EXTRA_MISSIONS } from './missions-extra';
 import { MISSIONS_IOT } from './missions-iot';
 import { MISSIONS_ESP2 } from './missions-esp2';
 import { MISSIONS_P3 } from './missions-p3';
+import { MISSIONS_LISTRIK } from './missions-listrik';
+import { MISSIONS_FISIKA } from './missions-fisika';
+import { MISSIONS_SD } from './missions-sd';
+import { MISSIONS_P5 } from './missions-p5';
 
 export interface MissionPart {
   id: string;
@@ -38,6 +42,8 @@ export interface Mission {
   runHint: string;
   tryIt: string[];
   learn: string[];
+  /** ruang kerja Mode Blok awal (JSON serialisasi Blockly); bila ada, misi dibuka di mode blok */
+  blocks?: string;
 }
 
 const UKUR_JARAK = `long ukurJarak() {
@@ -2604,7 +2610,7 @@ void loop() {
 export const MISSIONS: Mission[] = (() => {
   const free = BASE_MISSIONS.filter((m) => m.level === 'Bebas');
   const guided = BASE_MISSIONS.filter((m) => m.level !== 'Bebas');
-  return [...guided, ...EXTRA_MISSIONS, ...MISSIONS_C, ...MISSIONS_IOT, ...MISSIONS_ESP2, ...MISSIONS_P3, ...free];
+  return [...guided, ...EXTRA_MISSIONS, ...MISSIONS_C, ...MISSIONS_IOT, ...MISSIONS_ESP2, ...MISSIONS_P3, ...MISSIONS_LISTRIK, ...MISSIONS_FISIKA, ...MISSIONS_SD, ...MISSIONS_P5, ...free];
 })();
 
 export const missionById = (id: string): Mission => MISSIONS.find((m) => m.id === id) ?? MISSIONS[0];

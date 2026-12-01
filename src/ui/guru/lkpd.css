@@ -1,0 +1,308 @@
+/* LKPD: lembar A4 di layar + gaya cetak. Saat mencetak, hanya .g-lkpd-root yang tampil. */
+.g-lkpd-root {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  overflow-y: auto;
+  background: var(--bg);
+  padding: 0 12px 32px;
+}
+.g-lkpd-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 210mm;
+  margin: 0 auto;
+  padding: 12px 0;
+  background: var(--bg);
+}
+.g-lkpd-tool-t {
+  flex: 1;
+  font: 700 12px/1 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.g-lkpd-root :focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.g-lkpd-sheet {
+  max-width: 210mm;
+  margin: 0 auto;
+  padding: 16mm 15mm;
+  background: #fff;
+  color: #111;
+  border: 2px solid var(--ink);
+  box-shadow: 6px 6px 0 var(--ink);
+  font: 400 11pt/1.45 var(--font);
+}
+.g-lkpd-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid #111;
+}
+.g-lkpd-kicker {
+  font: 700 8.5pt/1 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #444;
+}
+.g-lkpd-head h1 {
+  margin: 4px 0 2px;
+  font: 700 17pt/1.15 var(--font);
+}
+.g-lkpd-tag {
+  font-size: 10pt;
+  color: #333;
+}
+.g-lkpd-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex: none;
+  max-width: 45%;
+  font: 600 9pt/1.2 var(--mono);
+  color: #333;
+}
+.g-lkpd-meta .g-badges {
+  justify-content: flex-end;
+}
+.g-lkpd-id {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 18px;
+  margin: 12px 0 4px;
+}
+.g-lkpd-id div {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  font-weight: 600;
+}
+.g-lkpd-id span {
+  flex: none;
+  width: 64px;
+}
+.g-lkpd-id i {
+  flex: 1;
+  height: 18px;
+  border-bottom: 1px dotted #111;
+}
+.g-lkpd-sec {
+  margin-top: 12px;
+}
+.g-lkpd-sec h2 {
+  margin: 0 0 5px;
+  font: 700 11.5pt/1.2 var(--font);
+  break-after: avoid;
+}
+.g-lkpd-sec ol,
+.g-lkpd-sec ul {
+  list-style: decimal;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.g-lkpd-sec p {
+  font-size: 10.5pt;
+}
+.g-lkpd-cols {
+  list-style: disc !important;
+  columns: 2;
+  column-gap: 24px;
+  display: block !important;
+}
+.g-lkpd-cols li {
+  break-inside: avoid;
+  margin-bottom: 2px;
+}
+.g-lkpd-steps > li {
+  font-size: 10.5pt;
+}
+.g-lkpd-sec .g-lkpd-wires {
+  list-style: none;
+  padding-left: 0 !important;
+  margin: 4px 0;
+  columns: 2;
+  column-gap: 20px;
+  display: block !important;
+}
+.g-lkpd-wires li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  break-inside: avoid;
+  margin-bottom: 3px;
+  font-size: 10pt;
+}
+.g-lkpd-wires code {
+  font: 600 9pt/1 var(--mono);
+  padding: 1px 4px;
+  border: 1px solid #999;
+  border-radius: 3px;
+}
+.g-box {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 1.3px solid #111;
+  border-radius: 2px;
+}
+.g-lkpd-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 9.5pt;
+}
+.g-lkpd-table th,
+.g-lkpd-table td {
+  border: 1px solid #111;
+  padding: 4px 6px;
+  text-align: left;
+  vertical-align: top;
+}
+.g-lkpd-table th {
+  background: #eee;
+  font-weight: 700;
+}
+.g-lkpd-table td {
+  height: 26px;
+}
+.g-lkpd-table .g-no {
+  width: 30px;
+  text-align: center;
+}
+.g-lkpd-qs > li {
+  break-inside: avoid;
+  margin-bottom: 4px;
+}
+.g-lkpd-lines {
+  display: flex;
+  flex-direction: column;
+}
+.g-lkpd-lines i {
+  height: 22px;
+  border-bottom: 1px dotted #555;
+}
+.g-lkpd-concl {
+  height: 34mm;
+  border: 1px solid #111;
+  border-radius: 4px;
+}
+.g-lkpd-keep {
+  break-inside: avoid;
+}
+.g-lkpd-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 6px;
+  border-top: 1px solid #999;
+  font: 500 8.5pt/1.2 var(--mono);
+  color: #444;
+}
+/* lencana tetap terbaca di kertas */
+.g-lkpd-sheet .g-jj,
+.g-lkpd-sheet .g-mp,
+.g-lkpd-sheet .g-fase {
+  border-color: #333;
+  color: #111;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+@media (max-width: 640px) {
+  .g-lkpd-root {
+    padding: 0 0 24px;
+  }
+  .g-lkpd-toolbar {
+    padding: 10px;
+  }
+  .g-lkpd-tool-t {
+    display: none;
+  }
+  .g-lkpd-toolbar .btn-run {
+    margin-left: auto;
+  }
+  .g-lkpd-sheet {
+    padding: 16px 14px;
+    border-width: 2px 0;
+    box-shadow: none;
+    font-size: 10.5pt;
+  }
+  .g-lkpd-head {
+    flex-direction: column;
+  }
+  .g-lkpd-meta {
+    align-items: flex-start;
+    max-width: none;
+  }
+  .g-lkpd-meta .g-badges {
+    justify-content: flex-start;
+  }
+  .g-lkpd-id {
+    grid-template-columns: 1fr;
+  }
+  .g-lkpd-cols,
+  .g-lkpd-wires {
+    columns: 1;
+  }
+  .g-lkpd-table-wrap {
+    overflow-x: auto;
+  }
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 13mm 13mm 15mm;
+  }
+  html.g-lkpd-open,
+  html.g-lkpd-open body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  html.g-lkpd-open body > :not(.g-lkpd-root) {
+    display: none !important;
+  }
+  html.g-lkpd-open .g-lkpd-root {
+    position: static;
+    inset: auto;
+    overflow: visible;
+    padding: 0;
+    background: none;
+  }
+  .g-lkpd-toolbar {
+    display: none !important;
+  }
+  .g-lkpd-sheet {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    font-size: 10.5pt;
+  }
+  .g-lkpd-cols,
+  .g-lkpd-wires {
+    columns: 2 !important;
+  }
+  .g-lkpd-id {
+    grid-template-columns: 1fr 1fr !important;
+  }
+  .g-lkpd-head {
+    flex-direction: row !important;
+  }
+}

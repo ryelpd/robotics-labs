@@ -173,6 +173,78 @@ const ICONS: Record<PartType, React.ReactNode> = {
       <path d="M6 12h2M6 16h2M6 20h2M25 11.5h2M25 16h2M25 20.5h2" strokeWidth="2.2" />
     </>
   ),
+  resistor: (
+    <>
+      <path d="M2 16h6M24 16h6" />
+      <rect x="8" y="12" width="16" height="8" rx="3" />
+      <path d="M12 12v8M15 12v8M20 12v8" opacity=".6" />
+    </>
+  ),
+  ledbare: (
+    <>
+      <path d="M10 14a6 6 0 0 1 12 0v6H10z" />
+      <path d="M9 20h14M13 20v9M19 20v6" />
+      <path d="M24 6l3-3M26 10l4-1" opacity=".6" />
+    </>
+  ),
+  lamp: (
+    <>
+      <circle cx="16" cy="12" r="8" />
+      <path d="M12 12l2 3 2-3 2 3 2-3" opacity=".7" />
+      <path d="M12 20h8v5h-8zM14 25v4M18 25v4" />
+    </>
+  ),
+  switch: (
+    <>
+      <path d="M3 20h7M22 20h7" />
+      <circle cx="10" cy="20" r="1.6" />
+      <circle cx="22" cy="20" r="1.6" />
+      <path d="M11 19l10-7" />
+    </>
+  ),
+  pushbtn: (
+    <>
+      <rect x="9" y="15" width="14" height="9" rx="1.5" />
+      <rect x="12.5" y="10" width="7" height="5" rx="1" />
+      <path d="M4 24h5M23 24h5" />
+    </>
+  ),
+  cellpack: (
+    <>
+      <rect x="4" y="11" width="22" height="10" rx="2" />
+      <path d="M26 14h3v4h-3" />
+      <path d="M9 16h4M11 14v4M19 16h3" opacity=".7" />
+    </>
+  ),
+  capacitor: (
+    <>
+      <path d="M3 16h10M19 16h10" />
+      <path d="M13 8v16" />
+      <path d="M19 8c-2 4-2 12 0 16" />
+    </>
+  ),
+  diode: (
+    <>
+      <path d="M3 16h8M21 16h8" />
+      <path d="M11 9v14l10-7z" />
+      <path d="M21 9v14" />
+    </>
+  ),
+  ldrbare: (
+    <>
+      <circle cx="16" cy="17" r="8" />
+      <path d="M12 15h8M12 18h8M12 21h8" opacity=".6" />
+      <path d="M6 4l4 5M11 2l2 5" />
+    </>
+  ),
+  multimeter: (
+    <>
+      <rect x="7" y="3" width="18" height="26" rx="3" />
+      <rect x="10" y="6" width="12" height="6" rx="1" />
+      <circle cx="16" cy="19" r="4" />
+      <path d="M16 19l2-2" />
+    </>
+  ),
   sr595: (
     <>
       <rect x="9" y="5" width="14" height="22" rx="1.5" />
@@ -180,11 +252,86 @@ const ICONS: Record<PartType, React.ReactNode> = {
       <circle cx="13" cy="8.5" r="1" />
     </>
   ),
+  photogate: (
+    <>
+      <path d="M7 25V9h5v11h8V9h5v16z" />
+      <path d="M12 14.5h8" strokeDasharray="1.6 1.6" opacity=".7" />
+      <circle cx="9.5" cy="6" r="1.2" />
+    </>
+  ),
+  freefall: (
+    <>
+      <rect x="12" y="4" width="8" height="24" rx="2" />
+      <circle cx="16" cy="15" r="2.4" />
+      <path d="M8 10h3M8 21h3M21 10h3M21 21h3" opacity=".7" />
+      <path d="M10 28h12" />
+    </>
+  ),
+  pendulum: (
+    <>
+      <path d="M6 5h20M16 5l5 15" />
+      <circle cx="21.5" cy="22" r="3.2" />
+      <path d="M16 5v20" strokeDasharray="1.6 2" opacity=".5" />
+      <path d="M11 27h12" opacity=".7" />
+    </>
+  ),
+  optbench: (
+    <>
+      <path d="M3 24h26" />
+      <circle cx="7" cy="14" r="3.4" />
+      <path d="M11.5 11.5l4-2M11.5 16.5l4 2M12 14h4" opacity=".7" />
+      <rect x="21" y="10" width="5" height="8" rx="1" />
+      <path d="M23.5 18v6" />
+    </>
+  ),
   touchpad: (
     <>
       <rect x="5" y="9" width="22" height="16" rx="2" />
       <circle cx="16" cy="17" r="5" />
       <path d="M16 3.5v3.5M11.5 5l1.6 2.6M20.5 5l-1.6 2.6" opacity=".6" />
+    </>
+  ),
+  // ── paket sekolah ──
+  pulse: (
+    <>
+      <path d="M16 26.5S5 19.6 5 12.3A5.3 5.3 0 0 1 16 9.6a5.3 5.3 0 0 1 11 2.7c0 7.3-11 14.2-11 14.2z" />
+      <path d="M7.5 16h4.2l1.8-3.6 2.8 7 2-4.4h6.2" />
+    </>
+  ),
+  ph: (
+    <>
+      <path d="M12 3.5v8.5l-5.5 10.6A2.6 2.6 0 0 0 8.8 26.5h14.4a2.6 2.6 0 0 0 2.3-3.9L20 12V3.5" />
+      <path d="M10 3.5h12M9.4 19h13.2" />
+      <text x="16" y="24.6" textAnchor="middle" fontSize="6.4" fontWeight="700" stroke="none" fill="currentColor" fontFamily="sans-serif">pH</text>
+    </>
+  ),
+  tds: (
+    <>
+      <path d="M16 4s-8 9.2-8 14.4a8 8 0 0 0 16 0C24 13.2 16 4 16 4z" />
+      <circle cx="13" cy="18" r="1" fill="currentColor" />
+      <circle cx="18.5" cy="15.5" r="1" fill="currentColor" />
+      <circle cx="17.5" cy="21.5" r="1" fill="currentColor" />
+    </>
+  ),
+  solar: (
+    <>
+      <path d="M6 12h20l3 13H3z" />
+      <path d="M11.6 12l-1.6 13M20.4 12l1.6 13M4.6 18.5h22.8" />
+      <circle cx="24" cy="5.5" r="2.4" />
+      <path d="M19.8 5.5h-1.6M24 1.3v-0.1M28.2 5.5h0.1" opacity=".6" />
+    </>
+  ),
+  rtc: (
+    <>
+      <circle cx="16" cy="16" r="10.5" />
+      <path d="M16 9.5V16l4.2 2.6" />
+      <path d="M16 3v2.4M29 16h-2.4M16 29v-2.4M3 16h2.4" opacity=".6" />
+    </>
+  ),
+  mic: (
+    <>
+      <rect x="11.5" y="3.5" width="9" height="15" rx="4.5" />
+      <path d="M7.5 14.5a8.5 8.5 0 0 0 17 0M16 23v5M11.5 28h9" />
     </>
   ),
   button: (

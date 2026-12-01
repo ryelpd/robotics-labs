@@ -1,0 +1,376 @@
+// Data kurikulum (fisika & matematika, misi 65–72) — lihat tipe di curriculum.ts
+import type { CurriculumInfo } from './curriculum';
+
+export const CUR_FISIKA: Record<string, CurriculumInfo> = {
+  'jatuh-bebas-g': {
+    jenjang: ['SMA'],
+    mapel: ['Fisika'],
+    fase: ['F'],
+    tujuan: [
+      'Peserta didik dapat mengukur kecepatan sesaat benda jatuh dengan gerbang cahaya (v = d/Δt).',
+      'Peserta didik dapat menentukan percepatan gravitasi g dari dua kecepatan dan selang waktu di antaranya.',
+      'Peserta didik dapat menjelaskan sumber galat percobaan (jeda magnet, hambatan udara) dan manfaat pengulangan.',
+    ],
+    tabel: { kolom: ['h₁ (cm)', 'h₂ (cm)', 'v₁ (m/s)', 'v₂ (m/s)', 'Δt (s)', 'g (m/s²)'], baris: 8 },
+    pertanyaan: [
+      'Berapa rata-rata dan simpangan baku g dari percobaanmu? Bandingkan dengan 9,8 m/s² dan hitung persentase selisihnya.',
+      'Mengapa kecepatan rata-rata selama bola memotong berkas sama dengan kecepatan sesaat pada tengah selang itu?',
+      'Jika g dihitung dengan rumus 2h/t² dari saat magnet dimatikan, hasilnya lebih kecil. Jelaskan penyebabnya.',
+      'Apa pengaruh hambatan udara terhadap g terukur? Bagaimana cara memperkecilnya?',
+    ],
+    kuis: [
+      {
+        q: 'Bola dilepas dari keadaan diam dan jatuh bebas sejauh 0,8 m (g = 9,8 m/s²). Berapa kecepatannya?',
+        pilihan: ['1,98 m/s', '3,96 m/s', '7,84 m/s', '15,7 m/s'],
+        benar: 1,
+        alasan: 'v = √(2gh) = √(2 × 9,8 × 0,8) = √15,68 ≈ 3,96 m/s.',
+      },
+      {
+        q: 'Bola berdiameter 1,6 cm menghalangi berkas gerbang cahaya selama 4,0 ms. Berapa kecepatan rata-ratanya saat lewat?',
+        pilihan: ['0,4 m/s', '4,0 m/s', '40 m/s', '0,064 m/s'],
+        benar: 1,
+        alasan: 'v = d/Δt = 0,016 m ÷ 0,004 s = 4,0 m/s.',
+      },
+      {
+        q: 'Kecepatan bola 1,98 m/s di G1 dan 3,96 m/s di G2, dengan selang waktu 0,202 s di antara keduanya. Berapa g?',
+        pilihan: ['4,9 m/s²', '9,8 m/s²', '19,6 m/s²', '0,4 m/s²'],
+        benar: 1,
+        alasan: 'g = (v₂ − v₁)/Δt = (3,96 − 1,98) ÷ 0,202 ≈ 9,8 m/s².',
+      },
+      {
+        q: 'Mengapa g dihitung dari dua gerbang cahaya, bukan dari saat sketsa mematikan elektromagnet?',
+        pilihan: [
+          'Karena micros() tidak bisa dipakai bersama digitalWrite()',
+          'Karena magnet sisa menunda pelepasan bola beberapa milidetik sehingga waktu awal tidak pasti',
+          'Karena bola tidak dipercepat sebelum melewati G1',
+          'Karena gerbang cahaya mengubah percepatan bola',
+        ],
+        benar: 1,
+        alasan: 'Inti besi elektromagnet masih bermagnet sesaat setelah arus diputus; metode dua gerbang tidak membutuhkan waktu lepas.',
+      },
+      {
+        q: 'Jika massa bola dijadikan dua kali lipat (hambatan udara diabaikan), waktu jatuhnya …',
+        pilihan: ['menjadi setengahnya', 'tetap sama', 'menjadi dua kali', 'menjadi empat kali'],
+        benar: 1,
+        alasan: 'Percepatan jatuh bebas g tidak bergantung massa, jadi s = ½gt² memberi waktu yang sama.',
+      },
+    ],
+  },
+  'bandul-periode': {
+    jenjang: ['SMA'],
+    mapel: ['Fisika', 'Matematika'],
+    fase: ['F'],
+    tujuan: [
+      'Peserta didik dapat mengukur periode bandul sederhana dengan gerbang cahaya dan interupsi.',
+      'Peserta didik dapat melinearkan hubungan T = 2π√(L/g) menjadi grafik T² terhadap L dan menentukan g dari gradiennya.',
+      'Peserta didik dapat menjelaskan batas berlakunya pendekatan sudut kecil.',
+    ],
+    tabel: { kolom: ['L (m)', 'T₁ (s)', 'T₂ (s)', 'T₃ (s)', 'T rata-rata (s)', 'T² (s²)'], baris: 6 },
+    pertanyaan: [
+      'Tuliskan persamaan regresi T² terhadap L. Berapa g yang kamu peroleh dari g = 4π²/gradien?',
+      'Mengapa grafik T terhadap L melengkung, sedangkan T² terhadap L lurus?',
+      'Apa yang terjadi pada periode saat simpangan awal dinaikkan dari 8° menjadi 40°? Mengapa?',
+      'Mengapa periode diukur dari tiga lintasan beban, bukan dua?',
+    ],
+    kuis: [
+      {
+        q: 'Bandul dengan tali 1,0 m di tempat dengan g = 9,8 m/s² (sudut kecil) mempunyai periode sekitar …',
+        pilihan: ['1,0 s', '2,0 s', '3,1 s', '6,3 s'],
+        benar: 1,
+        alasan: 'T = 2π√(L/g) = 2π√(1/9,8) ≈ 2,01 s.',
+      },
+      {
+        q: 'Panjang tali bandul dijadikan 4 kali semula. Periodenya menjadi …',
+        pilihan: ['¼ kali', '½ kali', '2 kali', '4 kali'],
+        benar: 2,
+        alasan: 'T sebanding √L, dan √4 = 2.',
+      },
+      {
+        q: 'Gradien regresi T² terhadap L adalah 4,03 s²/m. Berapa g?',
+        pilihan: ['4,03 m/s²', '9,80 m/s²', '39,5 m/s²', '1,56 m/s²'],
+        benar: 1,
+        alasan: 'T² = (4π²/g)·L, jadi g = 4π²/gradien = 39,48 ÷ 4,03 ≈ 9,80 m/s².',
+      },
+      {
+        q: 'Beban melewati gerbang cahaya di titik terendah. Satu periode penuh sama dengan selang antara lintasan ke-1 dan …',
+        pilihan: ['lintasan ke-2', 'lintasan ke-3', 'lintasan ke-4', 'lintasan ke-5'],
+        benar: 1,
+        alasan: 'Dalam satu periode beban lewat titik terendah dua kali (pergi dan pulang), jadi lintasan 1 → 3.',
+      },
+      {
+        q: 'Pada simpangan awal 60°, periode bandul yang terukur dibandingkan 2π√(L/g) …',
+        pilihan: ['sama persis', 'lebih pendek ±7 %', 'lebih panjang ±7 %', 'dua kali lebih panjang'],
+        benar: 2,
+        alasan: 'Rumus 2π√(L/g) hanya berlaku untuk sudut kecil; pada 60° periode sebenarnya ±7 % lebih panjang.',
+      },
+    ],
+  },
+  'glb-glbb-mobil': {
+    jenjang: ['SMP', 'SMA'],
+    mapel: ['IPA', 'Fisika'],
+    fase: ['D', 'F'],
+    tujuan: [
+      'Peserta didik dapat mengumpulkan data posisi–waktu mobil robot dengan sensor ultrasonik.',
+      'Peserta didik dapat membedakan GLB dan GLBB dari bentuk grafik s–t dan v–t.',
+      'Peserta didik dapat menentukan kecepatan dan percepatan dari gradien grafik.',
+    ],
+    tabel: { kolom: ['t (s)', 's GLB (cm)', 'v GLB (cm/s)', 's GLBB (cm)', 'v GLBB (cm/s)'], baris: 10 },
+    pertanyaan: [
+      'Gambarkan bentuk grafik s–t dan v–t untuk GLB dan GLBB dari datamu. Apa perbedaannya?',
+      'Berapa kecepatan GLB dari gradien regresi s–t? Bandingkan dengan rata-rata kolom v.',
+      'Berapa percepatan GLBB dari gradien regresi v–t? Bagaimana memeriksanya dengan grafik s terhadap t²?',
+      'Mengapa nilai v yang dihitung dari dua jarak berdekatan naik-turun walaupun mobil bergerak teratur?',
+    ],
+    kuis: [
+      {
+        q: 'Grafik s–t sebuah mobil berupa garis lurus dengan gradien 25 cm/s. Gerak mobil adalah …',
+        pilihan: ['GLB dengan kecepatan 25 cm/s', 'GLBB dengan percepatan 25 cm/s²', 'diam', 'GLBB diperlambat'],
+        benar: 0,
+        alasan: 'Gradien s–t yang tetap berarti kecepatan tetap (GLB).',
+      },
+      {
+        q: 'Mobil mulai dari diam dengan percepatan tetap 20 cm/s². Jarak tempuhnya setelah 2 s adalah …',
+        pilihan: ['20 cm', '40 cm', '80 cm', '10 cm'],
+        benar: 1,
+        alasan: 's = ½·a·t² = ½ × 20 × 2² = 40 cm.',
+      },
+      {
+        q: 'Gradien grafik kecepatan terhadap waktu (v–t) menyatakan …',
+        pilihan: ['jarak tempuh', 'kecepatan', 'percepatan', 'waktu tempuh'],
+        benar: 2,
+        alasan: 'a = Δv/Δt, yaitu kemiringan grafik v–t; luas di bawah grafik v–t adalah jarak tempuh.',
+      },
+      {
+        q: 'Mengapa kecepatan yang dihitung dari selisih dua bacaan jarak berselang 0,1 s tampak berderau?',
+        pilihan: [
+          'Karena mobil berhenti-jalan',
+          'Karena galat kecil pada jarak dibagi selang waktu yang kecil menjadi galat kecepatan yang besar',
+          'Karena kecepatan bunyi berubah-ubah',
+          'Karena millis() tidak teliti',
+        ],
+        benar: 1,
+        alasan: 'Galat 0,2 cm ÷ 0,1 s sudah ±2 cm/s; regresi atas banyak titik meredam derau ini.',
+      },
+    ],
+  },
+  'pendinginan-newton': {
+    jenjang: ['SMP', 'SMA'],
+    mapel: ['IPA', 'Fisika', 'Matematika'],
+    fase: ['D', 'E', 'F'],
+    tujuan: [
+      'Peserta didik dapat merekam data suhu terhadap waktu saat benda mendingin.',
+      'Peserta didik dapat menjelaskan bahwa laju pendinginan sebanding dengan selisih suhu benda dan lingkungan.',
+      'Peserta didik dapat memakai logaritma natural untuk melinearkan data eksponensial dan menentukan konstanta k.',
+    ],
+    tabel: { kolom: ['t (s)', 'T (°C)', 'T − Truang (°C)', 'ln(T − Truang)'], baris: 12 },
+    pertanyaan: [
+      'Kapan suhu turun paling cepat: di awal atau di akhir pendinginan? Hubungkan dengan selisih suhu.',
+      'Berapa konstanta pendinginan k dari regresi ln dT terhadap t? Hitung waktu paruh t½ = ln 2 / k.',
+      'Mengapa grafik T terhadap t tidak pernah benar-benar mencapai suhu ruang?',
+      'Faktor apa saja yang dapat memperbesar k? Rancang percobaan untuk mengujinya.',
+    ],
+    kuis: [
+      {
+        q: 'Menurut hukum pendinginan Newton, suhu benda panas turun paling cepat ketika …',
+        pilihan: ['selisih suhunya dengan lingkungan paling besar', 'suhunya hampir sama dengan lingkungan', 'pemanas baru dimatikan 3 menit', 'kelembapan udara tinggi'],
+        benar: 0,
+        alasan: 'dT/dt = −k(T − Truang): laju sebanding dengan selisih suhu.',
+      },
+      {
+        q: 'Regresi ln(T − Truang) terhadap t memberi gradien −0,0167 s⁻¹. Berapa waktu paruh pendinginannya?',
+        pilihan: ['±0,0116 s', '±16,7 s', '±41,5 s', '±60 s'],
+        benar: 2,
+        alasan: 'k = 0,0167 s⁻¹, t½ = ln 2 / k = 0,693 ÷ 0,0167 ≈ 41,5 s.',
+      },
+      {
+        q: 'Benda 60 °C di ruangan 30 °C mendingin dengan k = 0,02 s⁻¹. Suhunya setelah 50 s sekitar …',
+        pilihan: ['30,0 °C', '41,0 °C', '45,0 °C', '52,4 °C'],
+        benar: 1,
+        alasan: 'T − 30 = 30·e^(−0,02×50) = 30·e^(−1) ≈ 11,0, jadi T ≈ 41,0 °C.',
+      },
+      {
+        q: 'Menyalakan kipas ke arah benda yang sedang mendingin akan …',
+        pilihan: ['memperkecil k', 'memperbesar k', 'tidak mengubah k', 'menaikkan suhu ruang'],
+        benar: 1,
+        alasan: 'Aliran udara mempercepat perpindahan kalor secara konveksi, sehingga konstanta k bertambah.',
+      },
+    ],
+  },
+  'cahaya-kuadrat-terbalik': {
+    jenjang: ['SMP', 'SMA'],
+    mapel: ['IPA', 'Fisika'],
+    fase: ['D', 'F'],
+    tujuan: [
+      'Peserta didik dapat mengukur iluminansi cahaya pada berbagai jarak dari sumber.',
+      'Peserta didik dapat membuktikan hukum kuadrat terbalik E = I/d² dengan grafik E terhadap 1/d².',
+      'Peserta didik dapat menentukan intensitas lampu dari gradien grafik.',
+    ],
+    tabel: { kolom: ['d (cm)', 'd (m)', '1/d² (m⁻²)', 'E (lux)'], baris: 6 },
+    pertanyaan: [
+      'Bagaimana bentuk grafik E terhadap d? Bagaimana bentuk grafik E terhadap 1/d²?',
+      'Hitung intensitas lampu I dari gradien regresimu. Ingat satuan d yang kamu pakai.',
+      'Mengapa titik potong regresi bertambah ketika kotak gelap dibuka?',
+      'Mengapa titik pada jarak sangat dekat (≤ 7 cm) keluar dari garis lurus?',
+    ],
+    kuis: [
+      {
+        q: 'Sensor cahaya digeser dari 20 cm menjadi 40 cm dari lampu. Iluminansinya menjadi …',
+        pilihan: ['½ kali', '¼ kali', '2 kali', 'tetap'],
+        benar: 1,
+        alasan: 'E ∝ 1/d²; jarak 2 kali → iluminansi (½)² = ¼ kali.',
+      },
+      {
+        q: 'Grafik manakah yang berupa garis lurus untuk sumber cahaya titik?',
+        pilihan: ['E terhadap d', 'E terhadap d²', 'E terhadap 1/d²', 'E terhadap √d'],
+        benar: 2,
+        alasan: 'E = I·(1/d²), jadi E sebanding dengan 1/d² (garis lurus dengan gradien I).',
+      },
+      {
+        q: 'Lampu berintensitas 18 cd. Berapa iluminansi pada jarak 0,30 m?',
+        pilihan: ['60 lux', '200 lux', '600 lux', '20 lux'],
+        benar: 1,
+        alasan: 'E = I/d² = 18 ÷ 0,09 = 200 lux.',
+      },
+      {
+        q: 'Saat kotak gelap dibuka, garis regresi E terhadap 1/d² bergeser ke atas. Artinya …',
+        pilihan: ['lampu bertambah terang', 'cahaya ruang ikut terukur sebagai nilai tetap', 'jarak sensor berubah', 'sensor rusak'],
+        benar: 1,
+        alasan: 'Cahaya ruang menambah nilai tetap pada semua bacaan, sehingga titik potong naik sementara gradien tetap.',
+      },
+    ],
+  },
+  'bunyi-frekuensi-nada': {
+    jenjang: ['SMP', 'SMA'],
+    mapel: ['IPA', 'Matematika'],
+    fase: ['D', 'E'],
+    tujuan: [
+      'Peserta didik dapat menjelaskan hubungan frekuensi, periode, dan tinggi nada bunyi.',
+      'Peserta didik dapat mengukur periode gelombang kotak buzzer dengan tab Logika.',
+      'Peserta didik dapat menunjukkan bahwa tangga nada bersifat eksponensial dengan grafik ln f terhadap n.',
+    ],
+    tabel: { kolom: ['Nada', 'n (semitone)', 'f (Hz)', 'T hitung (µs)', 'T tab Logika (µs)'], baris: 8 },
+    pertanyaan: [
+      'Apakah periode yang kamu baca di tab Logika sesuai dengan T = 1/f? Berapa selisihnya?',
+      'Bagaimana bentuk grafik f terhadap n? Mengapa grafik ln f terhadap n lurus?',
+      'Berapa perbandingan frekuensi Do tinggi dan Do rendah? Apa nama selang nada itu?',
+    ],
+    kuis: [
+      {
+        q: 'Nada A4 berfrekuensi 440 Hz. Periodenya …',
+        pilihan: ['0,44 ms', '2,27 ms', '4,4 ms', '22,7 ms'],
+        benar: 1,
+        alasan: 'T = 1/f = 1/440 s ≈ 0,00227 s = 2,27 ms.',
+      },
+      {
+        q: 'Nada naik satu oktaf. Frekuensinya menjadi …',
+        pilihan: ['ditambah 12 Hz', 'dua kali', 'setengahnya', 'ditambah 100 Hz'],
+        benar: 1,
+        alasan: 'Satu oktaf = 12 semitone = 2^(12/12) = 2 kali frekuensi.',
+      },
+      {
+        q: 'Pada grafik ln f terhadap nomor semitone n, gradiennya sekitar …',
+        pilihan: ['0,0578', '1,0595', '12', '0,5'],
+        benar: 0,
+        alasan: 'f = f₀·2^(n/12) → ln f = ln f₀ + (ln 2/12)·n; ln 2/12 ≈ 0,0578.',
+      },
+      {
+        q: 'Bunyi yang terdengar lebih tinggi (melengking) mempunyai …',
+        pilihan: ['amplitudo lebih besar', 'frekuensi lebih besar', 'periode lebih panjang', 'cepat rambat lebih kecil'],
+        benar: 1,
+        alasan: 'Tinggi nada ditentukan frekuensi; amplitudo menentukan kuat (keras) bunyi.',
+      },
+    ],
+  },
+  'kalibrasi-sensor-linear': {
+    jenjang: ['SMP', 'SMA'],
+    mapel: ['Matematika', 'Fisika', 'Informatika'],
+    fase: ['D', 'E'],
+    tujuan: [
+      'Peserta didik dapat mengumpulkan pasangan data bacaan sensor dan nilai acuan untuk kalibrasi.',
+      'Peserta didik dapat menentukan fungsi linear y = ax + b dari regresi dan menafsirkan gradien serta titik potongnya.',
+      'Peserta didik dapat memakai fungsi invers untuk mengubah bacaan sensor menjadi besaran, dan membandingkannya dengan map().',
+    ],
+    tabel: { kolom: ['Jarak acuan (cm)', 'Durasi gema (µs)', 'Jarak hasil rumus (cm)', 'Selisih (cm)'], baris: 6 },
+    pertanyaan: [
+      'Tuliskan fungsi linear hasil regresimu. Apa arti gradien a dan titik potong b dalam percobaan ini?',
+      'Hitung kecepatan bunyi dari gradien a. Mengapa ada faktor 2 dalam perhitungannya?',
+      'Tuliskan fungsi inversnya dan pakai untuk durasi 2000 µs.',
+      'Kapan map() kurang tepat dibanding rumus dengan bilangan desimal?',
+    ],
+    kuis: [
+      {
+        q: 'Hasil kalibrasi: durasi = 58,3 × jarak. Jarak benda bila durasi gema 2915 µs adalah …',
+        pilihan: ['5 cm', '50 cm', '170 cm', '29 cm'],
+        benar: 1,
+        alasan: 'Fungsi invers: jarak = durasi ÷ 58,3 = 2915 ÷ 58,3 = 50 cm.',
+      },
+      {
+        q: 'Gradien kalibrasi HC-SR04 adalah 58,3 µs/cm (gema pergi-pulang). Kecepatan bunyi yang sesuai adalah …',
+        pilihan: ['171 m/s', '343 m/s', '583 m/s', '686 m/s'],
+        benar: 1,
+        alasan: 'Bunyi menempuh 2 cm dalam 58,3 µs: v = 0,02 m ÷ 58,3×10⁻⁶ s ≈ 343 m/s.',
+      },
+      {
+        q: 'Berapa hasil map(1000, 0, 1023, 0, 100) di Arduino?',
+        pilihan: ['97', '98', '97,75', '100'],
+        benar: 0,
+        alasan: '1000 × 100 ÷ 1023 = 97,75, tetapi map() memakai bilangan bulat dan memotong pecahan → 97.',
+      },
+      {
+        q: 'Invers dari fungsi y = 2x + 4 adalah …',
+        pilihan: ['x = 2y + 4', 'x = (y − 4)/2', 'x = y/2 + 4', 'x = (y + 4)/2'],
+        benar: 1,
+        alasan: 'y − 4 = 2x, sehingga x = (y − 4)/2.',
+      },
+    ],
+  },
+  'statistik-data-sensor': {
+    jenjang: ['SMP', 'SMA'],
+    mapel: ['Matematika', 'Informatika'],
+    fase: ['D', 'E'],
+    tujuan: [
+      'Peserta didik dapat mengumpulkan data berulang dari sensor dan meringkasnya dengan rata-rata, median, dan simpangan baku.',
+      'Peserta didik dapat mengenali pencilan dengan aturan 1,5 × IQR dan menjelaskan pengaruhnya pada rata-rata dan median.',
+      'Peserta didik dapat membandingkan sebaran data dengan dan tanpa gangguan.',
+    ],
+    tabel: { kolom: ['Kondisi', 'n', 'Rata-rata (lux)', 'Median (lux)', 'Simpangan baku (lux)', 'Pencilan'], baris: 3 },
+    pertanyaan: [
+      'Mengapa rata-rata lebih kecil daripada median saat ada bayangan lewat?',
+      'Berapa simpangan baku dengan dan tanpa gangguan? Apa artinya?',
+      'Apakah pencilan boleh langsung dibuang? Kapan sebaiknya dibuang, kapan tidak?',
+      'Bagaimana cara mengurangi derau acak sensor dalam kode Arduino?',
+    ],
+    kuis: [
+      {
+        q: 'Data bacaan: 10, 12, 11, 13, 54. Mediannya adalah …',
+        pilihan: ['11', '12', '13', '20'],
+        benar: 1,
+        alasan: 'Setelah diurutkan (10, 11, 12, 13, 54), nilai tengahnya 12. Rata-ratanya 20 karena terseret pencilan 54.',
+      },
+      {
+        q: 'Ukuran pemusatan yang paling terpengaruh pencilan adalah …',
+        pilihan: ['median', 'rata-rata', 'modus', 'kuartil tengah'],
+        benar: 1,
+        alasan: 'Rata-rata menjumlahkan semua nilai, sehingga satu nilai ekstrem menggesernya; median hanya melihat urutan.',
+      },
+      {
+        q: 'Simpangan baku yang kecil berarti …',
+        pilihan: ['data mengumpul dekat rata-rata', 'banyak pencilan', 'rata-ratanya kecil', 'datanya sedikit'],
+        benar: 0,
+        alasan: 'Simpangan baku mengukur rata-rata jarak data dari rata-ratanya.',
+      },
+      {
+        q: 'Q1 = 195 lux dan Q3 = 205 lux. Batas bawah pencilan menurut aturan 1,5 × IQR adalah …',
+        pilihan: ['180 lux', '185 lux', '190 lux', '195 lux'],
+        benar: 0,
+        alasan: 'IQR = 205 − 195 = 10; batas bawah = Q1 − 1,5 × IQR = 195 − 15 = 180 lux.',
+      },
+      {
+        q: 'Derau acak sensor diredam dengan merata-ratakan 4 bacaan. Simpangan bakunya menjadi sekitar …',
+        pilihan: ['¼ kali', '½ kali', '2 kali', 'tetap'],
+        benar: 1,
+        alasan: 'Rata-rata n bacaan acak independen memperkecil simpangan baku √n kali: √4 = 2.',
+      },
+    ],
+  },
+};

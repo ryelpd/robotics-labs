@@ -6,6 +6,7 @@ import {
 import { NetSim } from './net';
 import { esp32Extras, printTm } from './esp32x';
 import { RadioSim } from './radio';
+import { rtcLibrary } from './rtclib';
 import type { Node } from './parser';
 
 export type BoardKind = 'uno' | 'esp32';
@@ -284,7 +285,8 @@ export class Board {
 
 /** Jembatan ke rangkaian di meja: apa yang "dilihat" pin masukan. */
 export interface IO {
-  digitalIn(pin: number): number;
+  /** `clock` (µs) = jam pernyataan yang membaca; dipakai alat berwaktu-tepat seperti gerbang cahaya */
+  digitalIn(pin: number, clock?: number): number;
   analogIn(pin: number): number;
   /** lebar pulsa (µs) pada pin, 0 bila tidak ada */
   pulse(pin: number, level: number, clock: number): number;
@@ -306,10 +308,21 @@ export interface IO {
   ntpStart?(): string;
   /** kualitas sinyal router WiFi dari Inspector ESP32 */
   wifiEnv?(): 'kuat' | 'lemah' | 'mati';
-  /** sketsa baru saja menulis pin digital (modul berbasis tepi seperti 74HC595) */
-  pinWritten?(pin: number): void;
+  /** sketsa baru saja menulis pin digital pada jam `clock` (modul berbasis tepi seperti 74HC595, elektromagnet) */
+  pinWritten?(pin: number, clock?: number): void;
+  /**
+   * Alat berwaktu-tepat (gerbang cahaya): pulsa `level` pertama yang dimulai setelah `clock` dan selesai dalam
+   * `timeout` µs → jam awal & lebar tepat. null = habis waktu; undefined = pin bukan alat semacam itu.
+   */
+  pulseAt?(pin: number, level: number, clock: number, timeout: number): { start: number; width: number } | null | undefined;
+  /** tepi tepat pada selang jam (from, to] untuk interupsi; undefined = pin bukan alat berwaktu-tepat */
+  edges?(pin: number, from: number, to: number): { t: number; level: number }[] | undefined;
   /** perangkat I²C yang menjawab (alamat 7-bit) */
   i2cDevices?(): { addr: number; type: string; id: string }[];
+  /** RTC DS3231 di bus I²C: detik epoch (waktu lokal), bendera OSF, suhu chip (null = tidak menjawab) */
+  rtcGet?(): { epoch: number; lostPower: boolean; tempC: number } | null;
+  /** atur jam RTC (rtc.adjust); false = RTC tidak menjawab */
+  rtcSet?(epoch: number): boolean;
 }
 
 /** isi flash NVS (Preferences): namespace → kunci → nilai bertipe */
@@ -698,7 +711,7 @@ export class Runtime {
   };
   events: BoardEvent[] = [];
   /** interupsi pin yang terpasang: pin → mode, ISR, level terakhir */
-  irqs = new Map<number, { mode: number; fn: FuncInfo; last: number; name: string }>();
+  irqs = new Map<number, { mode: number; fn: FuncInfo; last: number; name: string; at?: number }>();
   /** noInterrupts() menonaktifkan, interrupts() mengaktifkan lagi */
   irqEnabled = true;
   /** sedang menjalankan ISR (ISR tidak bersarang) */
@@ -994,7 +1007,7 @@ export function makeHost(rt: Runtime): Host {
           );
         } else {
           rt.checkShorts();
-          rt.io.pinWritten?.(p);
+          rt.io.pinWritten?.(p, it.clock);
         }
       },
     },
@@ -1004,7 +1017,7 @@ export function makeHost(rt: Runtime): Host {
         const p = pin(a[0], it, 'digitalRead');
         it.clock += 3;
         b.touched[p] = 1;
-        return b.mode[p] === OUTPUT ? b.out[p] : rt.io.digitalIn(p);
+        return b.mode[p] === OUTPUT ? b.out[p] : rt.io.digitalIn(p, it.clock);
       },
     },
     analogRead: {
@@ -1090,6 +1103,16 @@ export function makeHost(rt: Runtime): Host {
       fn: (a, it) => {
         const p = pin(a[0], it, 'pulseIn');
         const timeout = a.length > 2 ? Math.max(1, +a[2]) : 1e6;
+        // alat berwaktu-tepat: tunggu awal pulsa yang sebenarnya, jam maju ke ujung pulsa (+±4 µs keluar fungsi)
+        const ex = b.mode[p] === OUTPUT ? undefined : rt.io.pulseAt?.(p, truthy(a[1]) ? 1 : 0, it.clock, timeout);
+        if (ex !== undefined) {
+          if (ex === null) {
+            it.clock += timeout;
+            return 0;
+          }
+          it.clock = Math.max(it.clock, ex.start + ex.width) + 4;
+          return Math.max(1, Math.round(ex.width));
+        }
         const d = rt.io.pulse(p, truthy(a[1]) ? 1 : 0, it.clock);
         if (d > 0 && d < timeout) {
           it.clock += 450 + d;
@@ -1196,7 +1219,7 @@ export function makeHost(rt: Runtime): Host {
         const mode = a[2] | 0;
         if (mode < 0 || mode > 3) throw it.rte('attachInterrupt(): mode harus RISING, FALLING, CHANGE, atau LOW');
         b.touched[p] = 1;
-        rt.irqs.set(p, { mode, fn: a[1], last: irqLevel(p), name: n.args[1]?.name ?? 'ISR' });
+        rt.irqs.set(p, { mode, fn: a[1], last: irqLevel(p), name: n.args[1]?.name ?? 'ISR', at: it.clock });
       },
     },
     detachInterrupt: {
@@ -2884,6 +2907,11 @@ export function makeHost(rt: Runtime): Host {
     },
   };
 
+  // ── RTClib (modul jam DS3231) ──
+  const rtcLib = rtcLibrary(rt);
+  Object.assign(fns, rtcLib.fns);
+  Object.assign(consts, rtcLib.consts);
+
   const esp = b.kind === 'esp32'
     ? esp32Extras(rt, { pin, guardOutput, syncWifi, text: argText, outText, fmt: fmtPrint })
     : null;
@@ -2917,6 +2945,7 @@ export function makeHost(rt: Runtime): Host {
     consts,
     classes: {
       ...(esp?.classes ?? {}),
+      ...rtcLib.classes,
       Servo,
       DHT,
       LiquidCrystal_I2C,
@@ -2951,23 +2980,55 @@ export function makeHost(rt: Runtime): Host {
       if (rt.inIsr) return;
       if (rt.asyncCbs.nowRecv || rt.asyncCbs.nowSend) yield* espNowCallbacks(it);
       if (!rt.irqs.size) return;
-      const due: FuncInfo[] = [];
+      // t = jam tepi tepat (alat berwaktu-tepat) atau NaN (pin biasa: dicuplik di titik jeda)
+      const due: { fn: FuncInfo; t: number }[] = [];
       for (const [p, q] of rt.irqs) {
+        const from = q.at ?? it.clock;
+        q.at = it.clock;
+        const ex = q.mode !== 0 && b.mode[p] !== OUTPUT ? rt.io.edges?.(p, from, it.clock) : undefined;
+        if (ex) {
+          for (const e of ex) {
+            const was = q.last;
+            q.last = e.level;
+            if (was === e.level) continue;
+            const fire = q.mode === 1 || (q.mode === 2 ? e.level === 0 : e.level === 1);
+            if (fire && rt.irqEnabled) due.push({ fn: q.fn, t: e.t });
+          }
+          continue;
+        }
         const v = irqLevel(p);
         const was = q.last;
         q.last = v;
         const fire = q.mode === 0 ? v === 0 : q.mode === 1 ? v !== was : q.mode === 2 ? was === 1 && v === 0 : was === 0 && v === 1;
-        if (fire && rt.irqEnabled) due.push(q.fn);
+        if (fire && rt.irqEnabled) due.push({ fn: q.fn, t: NaN });
       }
       if (!due.length) return;
+      due.sort((x, y) => (Number.isNaN(x.t) ? Infinity : x.t) - (Number.isNaN(y.t) ? Infinity : y.t));
       rt.inIsr = true;
       const savedLine = it.line;
+      // ISR tepi-tepat berjalan pada jam tepinya (micros() di ISR = waktu tepi); kode utama lalu
+      // melanjut setelah tertunda selama total waktu ISR. ISR tidak bersarang: antre berurutan.
+      const resume = it.clock;
+      let busy = 0;
+      let free = -Infinity;
+      let exact = false;
       try {
-        for (const fn of due) {
+        for (const d of due) {
           rt.isrCount++;
-          it.clock += 3; // latensi masuk ISR ±3 µs
-          yield* it.invoke(fn, []);
+          if (Number.isNaN(d.t)) {
+            if (exact) { it.clock = resume + busy; exact = false; }
+            it.clock += 3; // latensi masuk ISR ±3 µs
+            yield* it.invoke(d.fn, []);
+            continue;
+          }
+          exact = true;
+          const t0 = Math.max(d.t, free);
+          it.clock = t0 + 3;
+          yield* it.invoke(d.fn, []);
+          free = it.clock;
+          busy += it.clock - t0;
         }
+        if (exact) it.clock = resume + busy;
       } finally {
         rt.inIsr = false;
         it.line = savedLine;
