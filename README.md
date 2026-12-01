@@ -57,7 +57,7 @@
 - **Mode Dunia (uji di dunia nyata tiruan)**
   - Setelah rangkaian lengkap, tombol **Mode Dunia** memindahkan rangkaianmu ke diorama 3D yang hidup: dunia menggerakkan sensor (kereta mendekat, mobil mundur, air sungai naik, penyusup datang) dan bereaksi pada aktuator (palang, lampu, buzzer, pompa, NeoPixel).
   - 11 dunia, termasuk diorama ruangan Gelombang 2: *Koridor kos* (lampu koridor & PIR, senja ke malam), *Halaman jemuran* (cuaca sehari, atap servo), *Dapur rumah* (kebocoran LPG, exhaust, risiko kebakaran), *Kamar Dina* (tirai otomatis & privasi), dan *Kamar kos panas* (kipas termostat).
-  - 6 dunia untuk 7 misi: **Perlintasan kereta** (11), **Persimpangan jalan** (02, 35 — mobil patuh lampu, pejalan kaki & tunanetra menekan tombol), **Garasi parkir** (07), **Tandon air rumah** (31 — pemakaian air sepanjang hari), **Sungai & jembatan** (39 — hujan, banjir kiriman, status Siaga), **Radar pengawas** (28).
+  - Gelombang 1 — 6 dunia untuk 7 misi: **Perlintasan kereta** (11), **Persimpangan jalan** (02, 35 — mobil patuh lampu, pejalan kaki & tunanetra menekan tombol), **Garasi parkir** (07), **Tandon air rumah** (31 — pemakaian air sepanjang hari), **Sungai & jembatan** (39 — hujan, banjir kiriman, status Siaga), **Radar pengawas** (28).
   - Statistik, log kejadian, dan **insiden otomatis** (palang terlambat, tabrakan, konflik lampu, tandon kering/meluap, peringatan banjir telat, penyusup lolos) — sketsa yang salah langsung terlihat akibatnya.
 - **Fisika Umpan Balik**
   - Aktuator memengaruhi sensor: pompa mengisi tandon (jarak HC-SR04 mengecil), lampu pemanas & kipas mengubah suhu DHT, kipas exhaust membuang gas MQ-2, servo pintu pakan menambah berat di timbangan, pompa membasahi tanah.
