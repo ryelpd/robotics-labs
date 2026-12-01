@@ -20,7 +20,7 @@ export const live = {
   /** keluaran per komponen: kecerahan, sudut, rpm, … */
   parts: {} as Record<string, Record<string, any>>,
   uno: { on: 0, l: 0, tx: 0, rx: 0 },
-  esp32: { on: 0, led: 0, wifi: 0, tx: 0 },
+  esp32: { on: 0, led: 0, wifi: 0, tx: 0, sleep: 0 },
   /** waktu (ms) ping ultrasonik terakhir per sensor */
   pings: {} as Record<string, number>,
   /** kecepatan simulasi relatif waktu nyata */
@@ -33,6 +33,36 @@ export interface SimListener {
 }
 
 const EMPTY: Record<string, any> = {};
+
+/** flash NVS ESP32 (Preferences) disimpan di browser agar bertahan setelah halaman dimuat ulang */
+const NVS_KEY = 'devio:nvs-esp32';
+function loadNvs(rt: Runtime) {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(NVS_KEY) : null;
+    if (!raw) return;
+    const data = JSON.parse(raw) as Record<string, Record<string, { t: string; v: number | string }>>;
+    for (const [ns, keys] of Object.entries(data)) {
+      if (typeof ns !== 'string' || ns.length > 15 || !keys || typeof keys !== 'object') continue;
+      const m = new Map<string, { t: string; v: number | string }>();
+      for (const [k, e] of Object.entries(keys)) {
+        if (k.length > 15 || !e || typeof e.t !== 'string' || (typeof e.v !== 'number' && typeof e.v !== 'string')) continue;
+        m.set(k, { t: e.t, v: typeof e.v === 'string' ? e.v.slice(0, 4000) : e.v });
+      }
+      rt.nvs.set(ns, m);
+    }
+  } catch {
+    /* data rusak: mulai dengan flash kosong */
+  }
+}
+function saveNvs(rt: Runtime) {
+  try {
+    const out: Record<string, Record<string, { t: string; v: number | string }>> = {};
+    for (const [ns, m] of rt.nvs) out[ns] = Object.fromEntries(m);
+    localStorage.setItem(NVS_KEY, JSON.stringify(out));
+  } catch {
+    /* penyimpanan penuh / diblokir */
+  }
+}
 
 /** dunia Mode Dunia yang sedang aktif (null = meja kerja biasa) */
 export const world = new WorldRunner(() => {
@@ -63,6 +93,14 @@ class Sim {
   private listeners = new Set<SimListener>();
   /** masalah rangkaian yang sudah dilaporkan selama sesi berjalan (agar tidak berulang) */
   private reported = new Set<string>();
+  private savedNvs = 0;
+  private nvsSaveAt = 0;
+
+  /** hapus seluruh isi flash NVS ESP32 (tombol di Inspector) */
+  clearNvs() {
+    this.rt.nvs.clear();
+    this.rt.nvsVersion++;
+  }
 
   constructor() {
     this.rt = new Runtime(
@@ -77,6 +115,8 @@ class Sim {
       (id) => { live.pings[id] = performance.now(); },
     );
     this.rt.io = this.circuit;
+    loadNvs(this.rt);
+    this.savedNvs = this.rt.nvsVersion;
     this.rebuild();
     audio.setMuted(!useLab.getState().sound);
     useLab.subscribe((s, p) => {
@@ -278,7 +318,7 @@ class Sim {
       boardKind: b.kind,
       board: {
         uno: { ...live.uno },
-        esp32: { ...live.esp32 },
+        esp32: { ...live.esp32, boots: this.running ? this.rt.sleep.boots : 0 },
         lcd: {
           on: b.lcd.on,
           backlight: b.lcd.backlight,
@@ -382,6 +422,11 @@ class Sim {
       live.esp32.led = b.mode[2] === OUTPUT ? b.avg[2] : b.mode[2] === INPUT_PULLUP ? 0.03 : 0;
       live.esp32.wifi = b.wifi.status === WL_CONNECTED ? 1 : b.wifi.connectAt >= 0 ? 0.5 : 0;
       live.esp32.tx = now < this.wifiTxUntil ? 1 : 0;
+      live.esp32.sleep = this.rt.sleep.active ? 1 : 0;
+      if (this.rt.events.length) {
+        this.flush();
+        for (const e of this.rt.events.splice(0)) s.pushLog('sys', e.msg);
+      }
     } else {
       live.uno.on = 0;
       live.uno.l = 0;
@@ -391,6 +436,12 @@ class Sim {
       live.esp32.led = 0;
       live.esp32.wifi = 0;
       live.esp32.tx = 0;
+      live.esp32.sleep = 0;
+    }
+    if (this.rt.nvsVersion !== this.savedNvs && now > this.nvsSaveAt) {
+      this.savedNvs = this.rt.nvsVersion;
+      this.nvsSaveAt = now + 500;
+      saveNvs(this.rt);
     }
 
     // suara buzzer

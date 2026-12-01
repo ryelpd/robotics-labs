@@ -4,6 +4,7 @@ import {
   type Builtin, type ClassDef, type FuncInfo, type Host, type Method, type RT, type VariantOps,
 } from './interp';
 import { NetSim } from './net';
+import { esp32Extras, printTm } from './esp32x';
 import type { Node } from './parser';
 
 export type BoardKind = 'uno' | 'esp32';
@@ -44,6 +45,12 @@ export class Board {
   /** level efektif saat ini 0..1 (digital, duty PWM, atau 0.5 saat tone) */
   level = new Float32Array(MAX_PINS);
   pwm = new Uint8Array(MAX_PINS);
+  /** frekuensi PWM (Hz) bila diketahui (ledc ESP32), 0 = bawaan analogWrite */
+  pwmHz = new Float32Array(MAX_PINS);
+  /** keluaran DAC 8-bit (GPIO25/26): tegangan rata, bukan PWM */
+  dac = new Uint8Array(MAX_PINS);
+  /** fade ledc yang sedang berjalan (perangkat keras, tanpa membebani sketsa) */
+  fades = new Map<number, { t0: number; t1: number; v0: number; v1: number }>();
   toneHz = new Float32Array(MAX_PINS);
   toneEnd = new Float64Array(MAX_PINS);
   /** lebar pulsa servo (µs), 0 = tidak ada servo */
@@ -96,6 +103,9 @@ export class Board {
     this.out.fill(0);
     this.level.fill(0);
     this.pwm.fill(0);
+    this.pwmHz.fill(0);
+    this.dac.fill(0);
+    this.fades.clear();
     this.toneHz.fill(0);
     this.toneEnd.fill(0);
     this.servoUs.fill(0);
@@ -169,6 +179,8 @@ export class Board {
     this.touched[p] = 1;
     this.mode[p] = OUTPUT;
     this.toneHz[p] = 0;
+    this.dac[p] = 0;
+    this.fades.delete(p);
     this.pwm[p] = duty > 0 && duty < 1 ? 1 : 0;
     this.out[p] = duty >= 0.5 ? 1 : 0;
     this.set(p, duty, t);
@@ -183,6 +195,36 @@ export class Board {
     this.set(p, 0.5, t);
   }
 
+  /** DAC: tegangan analog sungguhan 0..1 × 3,3 V */
+  dacWrite(p: number, frac: number, t: number) {
+    this.touched[p] = 1;
+    this.mode[p] = OUTPUT;
+    this.toneHz[p] = 0;
+    this.pwm[p] = 0;
+    this.servoUs[p] = 0;
+    this.fades.delete(p);
+    this.dac[p] = 1;
+    this.out[p] = frac >= 0.5 ? 1 : 0;
+    this.set(p, frac, t);
+  }
+
+  /** deep sleep: semua GPIO kembali mengambang, PWM/servo/nada berhenti */
+  powerDown(t: number) {
+    for (let p = 0; p < MAX_PINS; p++) {
+      this.mode[p] = INPUT;
+      this.out[p] = 0;
+      this.pwm[p] = 0;
+      this.pwmHz[p] = 0;
+      this.dac[p] = 0;
+      this.toneHz[p] = 0;
+      this.toneEnd[p] = 0;
+      this.servoUs[p] = 0;
+      this.riseT[p] = -1;
+      this.set(p, 0, t);
+    }
+    this.fades.clear();
+  }
+
   noTone(p: number, t: number) {
     if (this.toneHz[p] <= 0) return;
     this.toneHz[p] = 0;
@@ -195,6 +237,14 @@ export class Board {
   /** tutup jendela frame [t0, t1]: hitung rata-rata level, matikan tone yang habis */
   frame(t0: number, t1: number) {
     const span = t1 - t0;
+    for (const [p, f] of this.fades) {
+      const k = f.t1 > f.t0 ? Math.min(1, Math.max(0, (t1 - f.t0) / (f.t1 - f.t0))) : 1;
+      const v = f.v0 + (f.v1 - f.v0) * k;
+      this.pwm[p] = v > 0 && v < 1 ? 1 : 0;
+      this.out[p] = v >= 0.5 ? 1 : 0;
+      this.set(p, v, Math.max(this.lastT[p], Math.min(t1, f.t1)));
+      if (k >= 1) this.fades.delete(p);
+    }
     for (let p = 0; p < MAX_PINS; p++) {
       if (this.toneHz[p] > 0 && this.toneEnd[p] > 0 && t1 >= this.toneEnd[p]) this.noTone(p, this.toneEnd[p]);
       if (t1 > this.lastT[p]) {
@@ -231,7 +281,24 @@ export interface IO {
   stepperStep?(pins: number[], steps: number, rpm: number): number | null;
   /** balasan server tiruan untuk HTTP GET (diatur di Inspector ESP32) */
   serverReply?(): string | undefined;
+  /** nilai touchRead() pin sentuh ESP32 (kecil = disentuh) */
+  touchValue?(pin: number): number;
+  /** jam awal NTP yang diatur di Inspector ESP32 ('HH:MM' / 'HH:MM:SS'), '' = jam nyata */
+  ntpStart?(): string;
 }
+
+/** isi flash NVS (Preferences): namespace → kunci → nilai bertipe */
+export type NvsEntry = { t: string; v: number | string };
+export type NvsStore = Map<string, Map<string, NvsEntry>>;
+
+export const WAKE_UNDEFINED = 0;
+export const WAKE_EXT0 = 2;
+export const WAKE_EXT1 = 3;
+export const WAKE_TIMER = 4;
+export const WAKE_TOUCHPAD = 5;
+
+/** kejadian papan untuk log UI (tidur/bangun) */
+export interface BoardEvent { kind: 'sleep' | 'wake'; msg: string }
 
 // ───────────────────────── ArduinoJson ─────────────────────────
 // Nilai JSON disimpan sebagai nilai JS (Map menjaga urutan kunci seperti ArduinoJson).
@@ -560,6 +627,43 @@ export class Runtime {
   private seed = 0x2f6e2b1;
   private warned = new Set<string>();
 
+  /** flash NVS — TIDAK dihapus saat reset/unggah ulang (seperti papan asli) */
+  nvs: NvsStore = new Map();
+  /** bertambah tiap isi NVS berubah (untuk UI & penyimpanan) */
+  nvsVersion = 0;
+  /** deep sleep & sumber bangun */
+  sleep = {
+    active: false,
+    /** jam (µs) bangun oleh timer, Infinity = tanpa timer */
+    until: Infinity,
+    timerUs: 0,
+    ext0: null as { pin: number; level: number } | null,
+    touch: null as { pin: number; thr: number } | null,
+    touchWake: false,
+    cause: WAKE_UNDEFINED,
+    boots: 1,
+    sleptAt: 0,
+  };
+  /** jam sistem (time()) & sinkronisasi NTP */
+  clock = {
+    requested: false,
+    synced: false,
+    syncAt: -1,
+    /** detik epoch pada jam simulasi 0, berlaku setelah tersinkron */
+    base: 0,
+    /** offset zona waktu + DST (detik) */
+    offset: 0,
+  };
+  /** penyedia jam dunia nyata (detik epoch); test bisa menggantinya agar hasil tetap */
+  wallClock: () => number = () => Date.now() / 1000;
+  /** kanal & pin ledc ESP32 */
+  ledc = {
+    api: '' as '' | 'v2' | 'v3',
+    ch: new Map<number, { freq: number; res: number; duty: number }>(),
+    pins: new Map<number, number>(),
+  };
+  events: BoardEvent[] = [];
+
   constructor(
     public io: IO,
     private onSerial: (s: string) => void,
@@ -578,6 +682,30 @@ export class Runtime {
     this.warned.clear();
     this.shorts.clear();
     this.net.reset();
+    this.resetPeripherals();
+    const sl = this.sleep;
+    sl.active = false;
+    sl.until = Infinity;
+    sl.timerUs = 0;
+    sl.ext0 = null;
+    sl.touch = null;
+    sl.touchWake = false;
+    sl.cause = WAKE_UNDEFINED;
+    sl.boots = 1;
+    sl.sleptAt = 0;
+    this.clock.synced = false;
+    this.clock.base = 0;
+    this.events.length = 0;
+  }
+
+  /** keadaan periferal yang hilang saat chip reboot (termasuk bangun dari deep sleep) */
+  resetPeripherals() {
+    this.ledc.api = '';
+    this.ledc.ch.clear();
+    this.ledc.pins.clear();
+    this.clock.requested = false;
+    this.clock.syncAt = -1;
+    this.clock.offset = 0;
   }
 
   warn(msg: string, key: string) {
@@ -655,6 +783,10 @@ function fmtPrint(a: any[], n: Node): string {
   const v = a[0];
   if (ty === 'float') return fmtFloat(v, a.length > 1 ? a[1] : 2);
   if (ty === 'str') return v;
+  if (ty === 'obj') {
+    const t = printTm(v, a[1]);
+    if (t !== null) return t;
+  }
   if (ty === 'char') return a.length > 1 ? intBase(v, a[1]) : String.fromCharCode(v & 0xff);
   if (ty === 'int' || ty === 'bool') return a.length > 1 ? intBase(v, a[1]) : String(v);
   return toStr(v, ty);
@@ -772,8 +904,8 @@ export function makeHost(rt: Runtime): Host {
     },
     delay: { ret: 'void', bl: true, argc: [1, 1], fn: (a, it) => { it.clock += Math.max(0, +a[0] || 0) * 1000; } },
     delayMicroseconds: { ret: 'void', bl: true, argc: [1, 1], fn: (a, it) => { it.clock += Math.max(0, +a[0] || 0); } },
-    millis: { ret: 'int', ct: 'ulong', argc: [0, 0], fn: (_a, it) => Math.floor(it.clock / 1000) >>> 0 },
-    micros: { ret: 'int', ct: 'ulong', argc: [0, 0], fn: (_a, it) => (Math.floor(it.clock / 4) * 4) >>> 0 },
+    millis: { ret: 'int', ct: 'ulong', argc: [0, 0], fn: (_a, it) => Math.floor((it.clock - it.bootClock) / 1000) >>> 0 },
+    micros: { ret: 'int', ct: 'ulong', argc: [0, 0], fn: (_a, it) => (Math.floor((it.clock - it.bootClock) / 4) * 4) >>> 0 },
     tone: {
       ret: 'void', argc: [2, 3],
       fn: (a, it) => {
@@ -940,6 +1072,14 @@ export function makeHost(rt: Runtime): Host {
     }
   } else {
     for (let i = 0; i < 6; i++) consts[`A${i}`] = { v: 14 + i, ty: 'int' };
+    const onlyEsp = (what: string, alt: string) => `${what} hanya ada di ESP32 — ${alt}`;
+    for (const k of ['ledcAttach', 'ledcSetup', 'ledcAttachPin', 'ledcWrite', 'ledcWriteTone', 'ledcFade']) {
+      idHints[k] = onlyEsp(`${k}()`, 'di Arduino Uno pakai analogWrite(pin, 0–255) pada pin ~3, 5, 6, 9, 10, 11');
+    }
+    idHints.dacWrite = onlyEsp('dacWrite()', 'Arduino Uno tidak punya DAC; pakai analogWrite() (PWM)');
+    idHints.touchRead = onlyEsp('touchRead()', 'di Arduino Uno pakai modul tombol atau sensor sentuh TTP223 dengan digitalRead()');
+    for (const k of ['configTime', 'configTzTime', 'getLocalTime']) idHints[k] = onlyEsp(`${k}()`, 'jam internet (NTP) butuh WiFi');
+    for (const k of ['esp_deep_sleep_start', 'esp_sleep_enable_timer_wakeup', 'esp_sleep_enable_ext0_wakeup']) idHints[k] = onlyEsp(`${k}()`, 'pilih papan ESP32 DevKit V1');
   }
   if (b.kind === 'esp32') {
     consts.VP = { v: 36, ty: 'int' };
@@ -2360,10 +2500,19 @@ export function makeHost(rt: Runtime): Host {
     },
   };
 
+  const esp = b.kind === 'esp32'
+    ? esp32Extras(rt, { pin, guardOutput, syncWifi, text: argText, outText })
+    : null;
+  if (esp) {
+    for (const [k, v] of Object.entries(esp.fns)) fns[k] = v;
+    Object.assign(consts, esp.consts);
+  }
+
   return {
     fns,
     consts,
     classes: {
+      ...(esp?.classes ?? {}),
       Servo,
       DHT,
       LiquidCrystal_I2C,
@@ -2391,7 +2540,9 @@ export function makeHost(rt: Runtime): Host {
       WiFi: { cls: 'WiFiClass', inst: { wifi: true } },
       Wire: { cls: 'TwoWire', inst: { wire: true } },
       SPI: { cls: 'SPIClass', inst: spiObj },
+      ...(esp ? { ESP: { cls: 'EspClass', inst: {} } } : {}),
     },
+    deepSleep: esp?.deepSleep,
     warn: (msg, key) => rt.warn(msg, key),
     kind: b.kind,
     idHints,

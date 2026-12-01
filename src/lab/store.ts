@@ -994,3 +994,23 @@ export const useLab = create<LabState>((set, get) => ({
 }));
 
 export const partKey = pinKey;
+
+/** pelat sentuh: ketukan sesingkat apa pun tetap "disentuh" ±180 ms (seperti ketukan jari sungguhan) */
+const touchDown = new Map<string, number>();
+const touchTimers = new Map<string, ReturnType<typeof setTimeout>>();
+export function setTouch(partId: string, on: boolean) {
+  const prev = touchTimers.get(partId);
+  if (prev) { clearTimeout(prev); touchTimers.delete(partId); }
+  const s = useLab.getState();
+  if (on) {
+    touchDown.set(partId, Date.now());
+    s.setProp(partId, 'touched', true);
+    return;
+  }
+  const left = 180 - (Date.now() - (touchDown.get(partId) ?? 0));
+  if (left <= 0) { s.setProp(partId, 'touched', false); return; }
+  touchTimers.set(partId, setTimeout(() => {
+    touchTimers.delete(partId);
+    if (useLab.getState().parts[partId]) useLab.getState().setProp(partId, 'touched', false);
+  }, left));
+}

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CATALOG, LED_COLORS, RFID_CARDS, SERVO_KINDS, isMcu, pinKey } from '../lab/catalog';
 import { endLabel } from '../lab/labels';
-import { WIRE, useLab, type PartInst } from '../lab/store';
+import { WIRE, setTouch, useLab, type PartInst } from '../lab/store';
 import { OUTPUT } from '../sim/arduino';
 import { robot } from '../sim/robot';
 import { live, sim } from '../sim/sim';
@@ -117,6 +117,61 @@ function WifiMonitor() {
   );
 }
 
+/** status tidur ESP32 (deep sleep) dan isi flash NVS (Preferences) */
+function Esp32Status() {
+  useLive(() => {
+    const sl = sim.rt.sleep;
+    return `${live.running}|${sl.active}|${sl.boots}|${sl.cause}|${Math.round(sl.until / 1e5)}|${Math.round(live.clock / 1e5)}|${sim.rt.nvsVersion}`;
+  }, 200);
+  const sl = sim.rt.sleep;
+  const [open, setOpen] = useState(false);
+  const nvs = [...sim.rt.nvs].flatMap(([ns, m]) => [...m].map(([k, e]) => ({ ns, k, e })));
+  const cause = sl.cause === 4 ? 'timer' : sl.cause === 2 ? 'tombol (ext0)' : sl.cause === 5 ? 'sentuhan' : 'daya/reset';
+  const left = sl.active && Number.isFinite(sl.until) ? Math.max(0, (sl.until - live.clock) / 1e6) : null;
+  const fmt = (e: { t: string; v: number | string }) =>
+    e.t === 'str' ? `"${String(e.v).slice(0, 40)}${String(e.v).length > 40 ? '…' : ''}"` : e.t === 'f32' || e.t === 'f64' ? String(+Number(e.v).toFixed(4)) : String(e.v);
+  return (
+    <>
+      {live.running && (sl.active || sl.boots > 1) && (
+        <div className={`sleepmon ${sl.active ? 'on' : ''}`}>
+          {sl.active ? (
+            <b>💤 Deep sleep{left !== null ? ` · bangun ±${left.toFixed(1)} dtk lagi` : ''}</b>
+          ) : (
+            <b>Boot #{sl.boots} · bangun oleh {cause}</b>
+          )}
+        </div>
+      )}
+      <div className="nvsmon">
+        <button type="button" className="nvs-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+          <span>Flash NVS (Preferences)</span>
+          <b>{nvs.length} kunci</b>
+        </button>
+        {open && (
+          <>
+            {nvs.length ? (
+              <div className="nvs-grid">
+                {nvs.slice(0, 40).map(({ ns, k, e }) => (
+                  <div key={ns + '/' + k} className="nvs-row" title={`tipe ${e.t}`}>
+                    <span>{ns}/<b>{k}</b></span>
+                    <code>{fmt(e)}</code>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="note">Kosong. Data dari <code>prefs.putInt()</code> dan sejenisnya tetap tersimpan walau daya dicabut.</div>
+            )}
+            {nvs.length > 0 && (
+              <button type="button" className="btn" onClick={() => sim.clearNvs()} title="Seperti menghapus flash (erase) ESP32">
+                <span>Hapus isi flash</span>
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
 const KEYPAD_KEYS = [
   '1', '2', '3', 'A',
   '4', '5', '6', 'B',
@@ -163,6 +218,7 @@ function Controls({ part }: { part: PartInst }) {
     }
     if (part.type === 'dht') return Math.round(Number(l?.temp ?? part.props.temp) * 10) / 10;
     if (part.type === 'mq2') return Math.round(Number(l?.ppm ?? part.props.ppm ?? 150));
+    if (part.type === 'touchpad') return Math.round(Number(l?.value ?? 0));
     if (part.type === 'hx711') return Math.round(Number(l?.grams ?? part.props.grams ?? 0));
     if (part.type === 'stepper') return Math.round(Number(l?.angle ?? 0));
     if (part.type === 'relay') return l?.on ? 1 : 0;
@@ -187,6 +243,19 @@ function Controls({ part }: { part: PartInst }) {
         <>
           <PinMonitor kind="esp32" />
           <WifiMonitor />
+          <Esp32Status />
+          <label className="ctl">
+            <span className="ctl-top"><span>Jam awal internet (NTP)</span></span>
+            <input
+              type="text"
+              className="text-input"
+              value={String(part.props.ntpTime ?? '')}
+              placeholder="kosong = jam nyata (mis. 06:30)"
+              maxLength={8}
+              onChange={(e) => set('ntpTime', e.target.value.replace(/[^0-9:]/g, ''))}
+              aria-label="Jam awal NTP (HH:MM atau HH:MM:SS); kosong = jam nyata"
+            />
+          </label>
           <label className="ctl">
             <span className="ctl-top"><span>Balasan server (HTTP GET)</span></span>
             <input
@@ -291,6 +360,25 @@ function Controls({ part }: { part: PartInst }) {
           {part.props.thermal && (
             <div className="note">Pemanas yang menyala menaikkan suhu perlahan; kipas mempercepat pendinginan ke suhu ruang.</div>
           )}
+        </>
+      );
+    case 'touchpad':
+      return (
+        <>
+          <div className="meter"><span>Nilai touchRead()</span><b>{o}</b></div>
+          <div className="row">
+            <button
+              className={`btn press ${part.props.touched ? 'is-down' : ''}`}
+              onPointerDown={() => setTouch(part.id, true)}
+              onPointerUp={() => setTouch(part.id, false)}
+              onPointerLeave={() => part.props.touched && setTouch(part.id, false)}
+              onKeyDown={(e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) setTouch(part.id, true); }}
+              onKeyUp={(e) => { if (e.key === ' ' || e.key === 'Enter') setTouch(part.id, false); }}
+            >
+              <span>Tahan untuk menyentuh</span>
+            </button>
+          </div>
+          <div className="note">Jari di pelat menurunkan <code>touchRead()</code> dari ±70 menjadi ±12. Pakai ambang, mis. <code>if (touchRead(T0) &lt; 30)</code>.</div>
         </>
       );
     case 'mq2':

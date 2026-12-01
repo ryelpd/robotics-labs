@@ -173,6 +173,13 @@ const ICONS: Record<PartType, React.ReactNode> = {
       <path d="M6 12h2M6 16h2M6 20h2M25 11.5h2M25 16h2M25 20.5h2" strokeWidth="2.2" />
     </>
   ),
+  touchpad: (
+    <>
+      <rect x="5" y="9" width="22" height="16" rx="2" />
+      <circle cx="16" cy="17" r="5" />
+      <path d="M16 3.5v3.5M11.5 5l1.6 2.6M20.5 5l-1.6 2.6" opacity=".6" />
+    </>
+  ),
   button: (
     <>
       <rect x="6" y="18" width="20" height="7" rx="1.5" />

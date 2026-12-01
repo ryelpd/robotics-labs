@@ -1,6 +1,9 @@
 // Model listrik sederhana: kabel membentuk "net"; tiap komponen punya perilaku modul.
 import { CATALOG, pinKey, type PartDef, type PartType, type PinDef } from '../lab/catalog';
 import { Board, INPUT_PULLUP, MAX_PINS, OUTPUT, pinName, type IO } from './arduino';
+import { TOUCH_PINS } from './esp32x';
+
+const TOUCH_GPIO = new Set(Object.values(TOUCH_PINS));
 
 export interface PartLike {
   id: string;
@@ -188,7 +191,7 @@ const BEHAVIOR: Partial<Record<PartType, Behavior>> = {
           hz = b.toneHz[p];
           vol = 1;
         } else if (p >= 0 && b.pwm[p]) {
-          hz = p === 5 || p === 6 ? 980 : 490;
+          hz = b.pwmHz[p] > 0 ? Math.min(20000, b.pwmHz[p]) : p === 5 || p === 6 ? 980 : 490;
           vol = 0.8;
         } else {
           const v = x.v('SIG', false);
@@ -554,6 +557,20 @@ const BEHAVIOR: Partial<Record<PartType, Behavior>> = {
       return miss.length ? [`pin ${miss.join(', ')} belum tersambung`] : [];
     },
   },
+  touchpad: {
+    update(x, _dt, o) {
+      o.touched = x.props.touched ? 1 : 0;
+      o.value = x.c.touchPadValue(x.id);
+    },
+    check(x) {
+      if (!x.wired('PAD')) return ['PAD belum tersambung ke pin sentuh ESP32'];
+      const b = x.c.board;
+      if (b.kind !== 'esp32') return ['pelat sentuh butuh pin sentuh kapasitif ESP32 — Arduino Uno tidak punya'];
+      const gpios = x.net('PAD').uno;
+      if (!gpios.some((g) => TOUCH_GPIO.has(g))) return ['PAD harus ke pin sentuh ESP32: GPIO4 (T0), 15 (T3), 13 (T4), 12 (T5), 14 (T6), 27 (T7), 33 (T8), atau 32 (T9)'];
+      return [];
+    },
+  },
   mq2: {
     outV(pin, x) {
       const vcc = x.v('VCC');
@@ -849,6 +866,29 @@ export class Circuit implements IO {
     return null;
   }
 
+  /** touchRead(): ±70 tanpa sentuhan, ±12 saat pelat disentuh (sedikit derau seperti sensor asli) */
+  touchValue(pin: number): number {
+    const n = this.unoNet[pin];
+    const pad = n?.pins.find((np) => np.type === 'touchpad');
+    const t = this.noiseT;
+    const noise = Math.sin(t * 13.7 + pin) * 1.6 + Math.sin(t * 51 + pin * 3) * 0.9;
+    if (!pad) return (n && n.pins.length > 1 ? 64 : 74) + noise;
+    return (this.getProps(pad.partId).touched ? 12 : 70) + noise;
+  }
+
+  /** nilai touchRead() pelat sentuh untuk tampilan Inspector */
+  touchPadValue(id: string): number {
+    const n = this.netOf.get(pinKey(id, 'PAD'));
+    const g = n?.uno.find((p) => TOUCH_GPIO.has(p));
+    return g === undefined ? 0 : Math.round(this.touchValue(g));
+  }
+
+  /** jam awal NTP pilihan pengguna ('HH:MM[:SS]'), '' = jam nyata */
+  ntpStart(): string {
+    const esp = this.parts.find((p) => p.type === 'esp32');
+    return esp ? String(this.getProps(esp.id).ntpTime ?? '') : '';
+  }
+
   serverReply(): string | undefined {
     const esp = this.parts.find((p) => p.type === 'esp32');
     const r = esp ? this.getProps(esp.id).serverReply : undefined;
@@ -1045,7 +1085,11 @@ export class Circuit implements IO {
   }
 
   // ── keluaran visual ──
+  /** detik simulasi berjalan (untuk derau sensor yang dapat diulang) */
+  private noiseT = 0;
+
   update(dt: number, out: Record<string, Record<string, any>>) {
+    this.noiseT += dt;
     for (const p of this.parts) {
       const o = (out[p.id] ??= {});
       const beh = BEHAVIOR[p.type];

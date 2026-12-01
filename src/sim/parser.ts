@@ -7,6 +7,8 @@ export interface TypeSpec {
   cls?: string;
   isConst: boolean;
   isStatic: boolean;
+  /** RTC_DATA_ATTR: nilai bertahan saat ESP32 bangun dari deep sleep */
+  rtc?: boolean;
   /** jumlah * pada parameter (byte* payload → larik) */
   ptr?: number;
 }
@@ -20,10 +22,12 @@ export interface ProgramAst {
   includes: string[];
 }
 
-const QUALS = new Set(['const', 'static', 'volatile', 'extern', 'register', 'inline', 'constexpr', 'PROGMEM']);
+const QUALS = new Set(['const', 'static', 'volatile', 'extern', 'register', 'inline', 'constexpr', 'PROGMEM', 'RTC_DATA_ATTR', 'RTC_NOINIT_ATTR']);
 const TYPE_WORDS = new Set([
   'void', 'bool', 'boolean', 'char', 'byte', 'int', 'short', 'long', 'float', 'double', 'word',
   'unsigned', 'signed', 'uint8_t', 'int8_t', 'uint16_t', 'int16_t', 'uint32_t', 'int32_t', 'size_t', 'String',
+  // ESP32: 64-bit disimpan 32-bit di simulator; tipe enum IDF diperlakukan sebagai int
+  'uint64_t', 'int64_t', 'time_t', 'esp_sleep_wakeup_cause_t', 'touch_pad_t', 'gpio_num_t',
 ]);
 const RESERVED = new Set([
   'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'default', 'break', 'continue', 'return',
@@ -47,8 +51,8 @@ function normalizeType(words: string[]): string {
   if (has('int8_t')) return 'char';
   if (has('uint16_t') || has('word')) return 'uint';
   if (has('int16_t')) return 'int';
-  if (has('uint32_t') || has('size_t')) return 'ulong';
-  if (has('int32_t')) return 'long';
+  if (has('uint32_t') || has('size_t') || has('uint64_t')) return 'ulong';
+  if (has('int32_t') || has('int64_t') || has('time_t')) return 'long';
   if (has('unsigned')) {
     if (has('long')) return 'ulong';
     if (has('char')) return 'byte';
@@ -109,6 +113,7 @@ class Parser {
   parseType(): TypeSpec {
     let isConst = false;
     let isStatic = false;
+    let rtc = false;
     const words: string[] = [];
     let cls: string | undefined;
     const line = this.tk.line;
@@ -118,6 +123,7 @@ class Parser {
       if (QUALS.has(t.v)) {
         if (t.v === 'const' || t.v === 'constexpr') isConst = true;
         if (t.v === 'static') isStatic = true;
+        if (t.v === 'RTC_DATA_ATTR' || t.v === 'RTC_NOINIT_ATTR') rtc = true;
         this.i++;
         continue;
       }
@@ -153,10 +159,10 @@ class Parser {
     if (ptr) {
       if (base === 'char' && ptr === 1) base = 'String';
       else if (this.inParams && ptr === 1 && base !== 'obj' && base !== 'void' && base !== 'String') {
-        return { base, cls, isConst, isStatic, ptr: 1 };
+        return { base, cls, isConst, isStatic, ptr: 1, rtc };
       } else this.fail('Pointer (*) belum didukung di simulator ini', line);
     }
-    return { base, cls, isConst, isStatic };
+    return { base, cls, isConst, isStatic, rtc };
   }
 
   // ---------- program ----------
@@ -655,6 +661,8 @@ class Parser {
 }
 
 export function parse(src: string, classes: Record<string, string>, board?: string): ProgramAst {
-  const { toks, includes } = lex(src, board);
+  const { toks: raw, includes } = lex(src, board);
+  // `struct tm t;` → `tm t;` (struct hanya didukung untuk tipe bawaan pustaka)
+  const toks = raw.filter((t, i) => !(t.t === 'id' && t.v === 'struct' && raw[i + 1]?.t === 'id' && raw[i + 1].v in classes));
   return new Parser(toks, classes, includes).program();
 }

@@ -5,7 +5,7 @@ export type PartType =
   | 'uno' | 'esp32' | 'breadboard' | 'led' | 'rgb' | 'buzzer' | 'lcd' | 'seg7'
   | 'oled' | 'neopixel' | 'button' | 'pot' | 'keypad' | 'joystick' | 'ultrasonic' | 'ldr' | 'dht' | 'pir' | 'ir' | 'soil'
   | 'servo' | 'motor' | 'l298n' | 'relay' | 'pump' | 'battery'
-  | 'mq2' | 'rain' | 'rfid' | 'hx711' | 'stepper';
+  | 'mq2' | 'rain' | 'rfid' | 'hx711' | 'stepper' | 'touchpad';
 
 export const isMcu = (t: PartType) => t === 'uno' || t === 'esp32';
 
@@ -559,6 +559,15 @@ export const CATALOG: Record<PartType, PartDef> = {
     ],
     props: {},
   },
+  touchpad: {
+    type: 'touchpad', name: 'Pelat sentuh logam (touch pad)', short: 'Pad Sentuh', code: 'IN-06', category: 'masukan',
+    desc: 'Pelat tembaga untuk pin sentuh kapasitif ESP32. Jari mengubah kapasitansi sehingga touchRead() turun.',
+    size: [30, 24], height: 8,
+    pins: headerPins(-12.5, [
+      ['PAD', 'PAD', 'Sambungkan ke pin sentuh ESP32 (T0=GPIO4, T3=GPIO15, T8=GPIO33, …)', 'signal'],
+    ]),
+    props: { touched: false },
+  },
   mq2: {
     type: 'mq2', name: 'Sensor gas MQ-2 (LPG/asap)', short: 'Sensor Gas', code: 'SNS-07', category: 'sensor',
     desc: 'Mendeteksi gas LPG, metana, dan asap. AO naik seiring kadar gas; DO menjadi LOW saat melewati ambang trimpot.',
@@ -638,7 +647,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
 
 export const PALETTE: { cat: Category; types: PartType[] }[] = [
   { cat: 'keluaran', types: ['led', 'rgb', 'buzzer', 'lcd', 'seg7', 'oled', 'neopixel'] },
-  { cat: 'masukan', types: ['button', 'pot', 'keypad', 'joystick', 'rfid'] },
+  { cat: 'masukan', types: ['button', 'pot', 'keypad', 'joystick', 'rfid', 'touchpad'] },
   { cat: 'sensor', types: ['ultrasonic', 'ldr', 'dht', 'pir', 'ir', 'soil', 'mq2', 'rain', 'hx711'] },
   { cat: 'aktuator', types: ['servo', 'motor', 'l298n', 'relay', 'pump', 'stepper'] },
   { cat: 'daya', types: ['battery'] },

@@ -68,6 +68,8 @@ export interface Method {
 }
 export interface ClassDef {
   header: string;
+  /** boleh dipakai sebagai tipe tanpa #include (mis. struct tm dari time.h bawaan) */
+  builtinType?: boolean;
   make: (a: any[], it: Interp) => any;
   methods: Record<string, Method>;
   /** objek nilai/referensi: boleh diisi dengan '=' (JsonArray arr = ..., DeserializationError err = ...) */
@@ -87,6 +89,13 @@ export interface Host {
   idHints?: Record<string, string>;
   /** operasi nilai JSON (ArduinoJson) */
   variant?: VariantOps;
+  /** ESP32 deep sleep: jalankan masa tidur sampai bangun (dipanggil setelah DeepSleepSignal) */
+  deepSleep?: (it: Interp) => Generator<void, void, void>;
+}
+
+/** dilempar esp_deep_sleep_start(): papan tidur lalu menjalankan ulang sketsa dari awal */
+export class DeepSleepSignal {
+  readonly deepSleep = true;
 }
 
 export interface FuncInfo {
@@ -105,6 +114,8 @@ export interface Program {
   includes: string[];
   /** peringatan saat kompilasi (dikirim lewat host.warn ketika sketsa mulai berjalan) */
   warnings: string[];
+  /** slot global RTC_DATA_ATTR (bertahan saat bangun dari deep sleep) */
+  rtc?: number[];
 }
 
 const ST_RT: Record<string, RT> = {
@@ -302,6 +313,7 @@ class Resolver {
   switches = 0;
   staticInits: Node[] = [];
   warnings: string[] = [];
+  rtcSlots: number[] = [];
   /** ESP32: int 32-bit */
   wide: boolean;
 
@@ -406,6 +418,7 @@ class Resolver {
       nGlobals: this.nGlobals,
       includes: ast.includes,
       warnings: this.warnings,
+      rtc: this.rtcSlots,
     };
   }
 
@@ -478,10 +491,15 @@ class Resolver {
       if (d.ctor.length === 1) d.init = d.ctor[0];
       d.ctor = undefined;
     }
+    if (d.type.rtc) {
+      if (!g) this.err(`RTC_DATA_ATTR hanya untuk variabel global ('${d.name}')`, d.line);
+      if (this.host.kind !== 'esp32') this.err('RTC_DATA_ATTR hanya ada di ESP32 (memori RTC yang bertahan saat deep sleep)', d.line);
+    }
     const info: VarInfo = {
       g, idx: g ? this.nGlobals++ : this.nLocals++, st, cls: d.type.cls, dims: d.dims.length, isConst: d.type.isConst, carr: !!d.carr,
     };
     scope.set(d.name, info);
+    if (d.type.rtc) this.rtcSlots.push(info.idx);
     d.g = g;
     d.idx = info.idx;
     d.st = st;
@@ -993,7 +1011,7 @@ class Resolver {
 
 export function compile(src: string, host: Host): Program {
   const classes: Record<string, string> = {};
-  for (const [name, c] of Object.entries(host.classes)) if (c.header) classes[name] = c.header;
+  for (const [name, c] of Object.entries(host.classes)) if (c.header || c.builtinType) classes[name] = c.header;
   const ast = parse(src, classes, host.kind);
   return new Resolver(host).run(ast);
 }
@@ -1014,6 +1032,8 @@ export class Interp {
   frame: any[] = [];
   ret: any = 0;
   depth = 0;
+  /** jam saat boot terakhir (deep sleep mengulang millis() dari 0) */
+  bootClock = 0;
   /** ESP32: int 32-bit; Uno: int 16-bit */
   wide: boolean;
 
@@ -1038,17 +1058,33 @@ export class Interp {
 
   *main(): G<void> {
     for (const w of this.prog.warnings ?? []) this.host.warn(w, 'compile:' + w);
-    for (const s of this.prog.inits) {
-      if (s.bl) yield* this.execG(s);
-      else this.execS(s);
-    }
     const setup = this.prog.funcs.get('setup')!;
     const loop = this.prog.funcs.get('loop')!;
-    yield* this.callG(setup, []);
+    let kept: any[] | null = null;
     for (;;) {
-      yield* this.callG(loop, []);
-      this.clock += LOOP_US;
-      if (this.clock >= this.deadline || --this.budget < 0) yield;
+      for (const s of this.prog.inits) {
+        if (s.bl) yield* this.execG(s);
+        else this.execS(s);
+      }
+      // bangun dari deep sleep: variabel RTC_DATA_ATTR tidak diinisialisasi ulang
+      if (kept) (this.prog.rtc ?? []).forEach((slot, i) => { this.globals[slot] = kept![i]; });
+      try {
+        yield* this.callG(setup, []);
+        for (;;) {
+          yield* this.callG(loop, []);
+          this.clock += LOOP_US;
+          if (this.clock >= this.deadline || --this.budget < 0) yield;
+        }
+      } catch (e) {
+        if (!(e instanceof DeepSleepSignal) || !this.host.deepSleep) throw e;
+        kept = (this.prog.rtc ?? []).map((slot) => this.globals[slot]);
+        this.frame = [];
+        this.depth = 0;
+        this.ret = 0;
+        yield* this.host.deepSleep(this);
+        this.globals.fill(0);
+        this.bootClock = this.clock;
+      }
     }
   }
 

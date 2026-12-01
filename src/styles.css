@@ -1220,6 +1220,75 @@ input[type='range']::-moz-range-thumb {
   background: var(--blue);
 }
 
+/* deep sleep & flash NVS di inspektor ESP32 */
+.sleepmon {
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper-2);
+  font-size: 11.5px;
+  color: var(--ink);
+}
+.sleepmon.on {
+  background: #1f2547;
+  color: #e6e9ff;
+}
+.nvsmon {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--paper-2);
+  border: 1.5px solid var(--ink);
+}
+.nvs-head {
+  all: unset;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--ink);
+}
+.nvs-head b {
+  font: 700 10px/1.6 var(--mono);
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #fff;
+  border: 1px solid var(--ink);
+  color: var(--ink-2);
+}
+.nvs-head:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.nvs-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 150px;
+  overflow: auto;
+}
+.nvs-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font: 500 10.5px/1.35 var(--mono);
+  color: var(--ink-soft);
+}
+.nvs-row b {
+  color: var(--ink);
+}
+.nvs-row code {
+  color: var(--ink);
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 55%;
+}
+
 /* status WiFi di inspektor ESP32 */
 .wifimon {
   display: flex;

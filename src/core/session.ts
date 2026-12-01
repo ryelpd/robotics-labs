@@ -38,7 +38,7 @@ export interface SimSnapshot {
   boardKind: BoardKind;
   board: {
     uno: { on: number; l: number; tx: number; rx: number };
-    esp32: { on: number; led: number; wifi: number; tx: number };
+    esp32: { on: number; led: number; wifi: number; tx: number; sleep: number; boots: number };
     lcd: { on: boolean; backlight: boolean; rows: [string, string] };
     wifi: {
       status: number;
@@ -395,6 +395,8 @@ export class SimulationSession {
     }
 
     this.circuit.update(step, this.outParts);
+    // kejadian tidur/bangun hanya untuk log UI browser
+    if (this.rt.events.length > 64) this.rt.events.splice(0, this.rt.events.length - 64);
 
     const b = this.rt.board;
     if (this.running && b.wifi.txCount !== this.lastWifiTx) {
@@ -482,6 +484,8 @@ export class SimulationSession {
           led: this.running ? (b.mode[2] === OUTPUT ? b.avg[2] : b.mode[2] === INPUT_PULLUP ? 0.03 : 0) : 0,
           wifi: this.running ? (b.wifi.status === WL_CONNECTED ? 1 : b.wifi.connectAt >= 0 ? 0.5 : 0) : 0,
           tx: 0,
+          sleep: this.running && this.rt.sleep.active ? 1 : 0,
+          boots: this.running ? this.rt.sleep.boots : 0,
         },
         lcd: {
           on: b.lcd.on,
