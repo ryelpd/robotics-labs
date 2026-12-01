@@ -14,6 +14,7 @@ import { Battery, L298N, Motor, Servo, Ultrasonic } from './parts/Robot';
 import { Esp32 } from './parts/Esp32';
 import { Hx711Module, Mq2Module, RainModule, RfidModule, Sr595Module, StepperModule, TouchpadModule } from './parts/Extras';
 import { Uno } from './parts/Uno';
+import { MicModule, PhModule, PulseModule, RtcModule, SolarModule, TdsModule } from './parts/Sekolah';
 
 const PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const TMP = new THREE.Vector3();
@@ -54,6 +55,12 @@ function Model({ part }: { part: PartInst }) {
     case 'stepper': return <StepperModule part={part} />;
     case 'touchpad': return <TouchpadModule part={part} />;
     case 'sr595': return <Sr595Module part={part} />;
+    case 'pulse': return <PulseModule part={part} />;
+    case 'ph': return <PhModule part={part} />;
+    case 'tds': return <TdsModule part={part} />;
+    case 'solar': return <SolarModule part={part} />;
+    case 'rtc': return <RtcModule part={part} />;
+    case 'mic': return <MicModule part={part} />;
   }
 }
 

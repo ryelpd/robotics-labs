@@ -6,6 +6,7 @@ import {
 import { NetSim } from './net';
 import { esp32Extras, printTm } from './esp32x';
 import { RadioSim } from './radio';
+import { rtcLibrary } from './rtclib';
 import type { Node } from './parser';
 
 export type BoardKind = 'uno' | 'esp32';
@@ -310,6 +311,10 @@ export interface IO {
   pinWritten?(pin: number): void;
   /** perangkat I²C yang menjawab (alamat 7-bit) */
   i2cDevices?(): { addr: number; type: string; id: string }[];
+  /** RTC DS3231 di bus I²C: detik epoch (waktu lokal), bendera OSF, suhu chip (null = tidak menjawab) */
+  rtcGet?(): { epoch: number; lostPower: boolean; tempC: number } | null;
+  /** atur jam RTC (rtc.adjust); false = RTC tidak menjawab */
+  rtcSet?(epoch: number): boolean;
 }
 
 /** isi flash NVS (Preferences): namespace → kunci → nilai bertipe */
@@ -2884,6 +2889,11 @@ export function makeHost(rt: Runtime): Host {
     },
   };
 
+  // ── RTClib (modul jam DS3231) ──
+  const rtcLib = rtcLibrary(rt);
+  Object.assign(fns, rtcLib.fns);
+  Object.assign(consts, rtcLib.consts);
+
   const esp = b.kind === 'esp32'
     ? esp32Extras(rt, { pin, guardOutput, syncWifi, text: argText, outText, fmt: fmtPrint })
     : null;
@@ -2917,6 +2927,7 @@ export function makeHost(rt: Runtime): Host {
     consts,
     classes: {
       ...(esp?.classes ?? {}),
+      ...rtcLib.classes,
       Servo,
       DHT,
       LiquidCrystal_I2C,

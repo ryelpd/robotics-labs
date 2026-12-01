@@ -8,6 +8,7 @@ import { robot } from '../sim/robot';
 import { live, sim } from '../sim/sim';
 import { BATTERIES, fmtDuration } from '../sim/power';
 import { IcClose, IcRotate, IcTrash, PartIcon } from './icons';
+import { PumpDose, SekolahControls } from './InspectorSekolah';
 
 /** baca nilai langsung (di luar React) beberapa kali per detik */
 function useLive<T>(get: () => T, ms = 110): T {
@@ -739,8 +740,16 @@ function Controls({ part }: { part: PartInst }) {
         <>
           <div className="meter"><span>Status pompa</span><b>{o ? 'Menyiram' : 'Berhenti'}</b></div>
           <div className="note">Gunakan modul <b>Relay</b> untuk menyalakan pompa air agar aman dari arus berlebih.</div>
+          <PumpDose part={part} />
         </>
       );
+    case 'pulse':
+    case 'ph':
+    case 'tds':
+    case 'solar':
+    case 'rtc':
+    case 'mic':
+      return <SekolahControls part={part} />;
     default:
       return null;
   }

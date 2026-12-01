@@ -1,7 +1,7 @@
 // Peta lintasan: robot virtual beroda dua yang digerakkan motor di meja.
 import { useEffect, useRef, useState } from 'react';
 import { useLab } from '../lab/store';
-import { ARENA, resetRobot, robot, ROBOT_DIM, TRACK } from '../sim/robot';
+import { ARENA, isTrackMission, resetRobot, robot, ROBOT_DIM, TRACK } from '../sim/robot';
 import { IcRotate } from './icons';
 
 const SIZE = 208;
@@ -150,7 +150,7 @@ export function RobotMap() {
 
   useEffect(() => {
     const onArena = missionId === 'robot-penghindar';
-    const onTrack = missionId === 'robot-line-follower';
+    const onTrack = isTrackMission(missionId);
     robot.arena = onArena;
     robot.track = onTrack;
     setArena(onArena);

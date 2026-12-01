@@ -14,6 +14,9 @@ export const ARENA = {
 
 export const TRACK = { rx: 72, ry: 52, width: 8 };
 
+/** misi yang memakai lintasan garis oval sebagai dunia robot */
+export const isTrackMission = (id: string | null | undefined) => id === 'robot-line-follower' || id === 'line-follower-pid';
+
 const WHEEL_R = 3.25;
 const WHEEL_TRACK = 13;
 const BODY_R = 9;

@@ -5,7 +5,7 @@ import { audio } from './audio';
 import { Circuit } from './circuit';
 import { compile, Interp } from './interp';
 import { SketchError } from './lexer';
-import { resetRobot, robot, stepRobot } from './robot';
+import { isTrackMission, resetRobot, robot, stepRobot } from './robot';
 import { manualRpm, resetDrive } from './car';
 import { WorldRunner, type WorldPart } from './world';
 import { worldById } from './worlds';
@@ -167,10 +167,11 @@ class Sim {
       if (s.wires !== p.wires || s.order !== p.order) this.rebuild();
       if (s.missionId !== p.missionId) {
         this.stop();
-        robot.track = s.missionId === 'robot-line-follower';
+        robot.track = isTrackMission(s.missionId);
         if (robot.track) robot.arena = false;
         resetRobot();
         live.parts = {};
+        this.circuit.school.reset();
       }
       if (s.sound !== p.sound) audio.setMuted(!s.sound);
     });
