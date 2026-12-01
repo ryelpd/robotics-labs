@@ -11,6 +11,7 @@ import { WorldRunner, type WorldPart } from './world';
 import { worldById } from './worlds';
 import type { SimSnapshot } from '../core/session';
 import { appendTail } from '../core/buffer';
+import { PowerMeter, estimatePower } from './power';
 
 /** Keadaan langsung yang dibaca model 3D tiap frame (di luar React). */
 export const live = {
@@ -94,6 +95,8 @@ class Sim {
   /** masalah rangkaian yang sudah dilaporkan selama sesi berjalan (agar tidak berulang) */
   private reported = new Set<string>();
   private savedNvs = 0;
+  /** pencatat daya (perkiraan arus papan + modul) */
+  readonly power = new PowerMeter();
   private nvsSaveAt = 0;
 
   /** hapus seluruh isi flash NVS ESP32 (tombol di Inspector) */
@@ -251,6 +254,7 @@ class Sim {
 
     this.it = new Interp(prog, host);
     this.gen = this.it.main();
+    this.power.reset();
     this.target = 0;
     this.outBuf = '';
     this.serialBuf = '';
@@ -336,6 +340,7 @@ class Sim {
       },
       parts,
       robot: this.motors() ? robot.snapshot() : null,
+      power: { ma: this.running ? this.power.now.ma : 0, avgMa: this.power.avgMa, peakMa: this.power.peak, mAh: this.power.mAh },
       stepsDone: [...st.stepsDone],
       serial: appendTail(this.serialBuf, this.outBuf),
       warnings: st.log.filter((l) => l.kind === 'warn').map((l) => l.text),
@@ -374,6 +379,7 @@ class Sim {
     const step = Math.min(dt, 0.05);
     // Mode Dunia: dunia menggerakkan sensor sebelum sketsa membaca nilainya pada frame ini
     if (world.logic) world.step(step);
+    let simDt = 0;
     if (this.running && this.it && this.gen) {
       const it = this.it;
       const t0 = this.target;
@@ -393,9 +399,12 @@ class Sim {
         this.fail(e);
       }
       if (this.running) {
+        this.rt.wifiTick(this.target);
         this.rt.board.frame(t0, this.target);
+        this.rt.wifiTick(this.target);
         live.clock = this.target;
         live.speed = (this.target - t0) / (step * 1e6);
+        simDt = (this.target - t0) / 1e6;
       }
     }
 
@@ -423,6 +432,8 @@ class Sim {
       live.esp32.wifi = b.wifi.status === WL_CONNECTED ? 1 : b.wifi.connectAt >= 0 ? 0.5 : 0;
       live.esp32.tx = now < this.wifiTxUntil ? 1 : 0;
       live.esp32.sleep = this.rt.sleep.active ? 1 : 0;
+      const parts = s.order.map((id) => s.parts[id]).filter(Boolean) as { id: string; type: string; props: Record<string, any> }[];
+      this.power.add(simDt, estimatePower(this.rt, true, parts as any, live.parts, (id) => this.circuit.fromBattery(id), now < this.wifiTxUntil));
       if (this.rt.events.length) {
         this.flush();
         for (const e of this.rt.events.splice(0)) s.pushLog('sys', e.msg);

@@ -6,6 +6,7 @@ import { WIRE, setTouch, useLab, type PartInst } from '../lab/store';
 import { OUTPUT } from '../sim/arduino';
 import { robot } from '../sim/robot';
 import { live, sim } from '../sim/sim';
+import { BATTERIES, fmtDuration } from '../sim/power';
 import { IcClose, IcRotate, IcTrash, PartIcon } from './icons';
 
 /** baca nilai langsung (di luar React) beberapa kali per detik */
@@ -99,7 +100,11 @@ function WifiMonitor() {
   }, 160);
   const w = sim.rt.board.wifi;
   const st = !live.running ? 'off' : w.status === 3 ? 'on' : w.connectAt >= 0 ? 'wait' : 'off';
-  const label = st === 'on' ? 'Terhubung' : st === 'wait' ? 'Menghubungkan…' : 'Putus';
+  const label = st === 'on' ? 'Terhubung'
+    : st === 'wait' ? 'Menghubungkan…'
+    : live.running && w.status === 5 ? 'Koneksi hilang'
+    : live.running && w.status === 1 ? 'Jaringan tidak ditemukan'
+    : 'Putus';
   return (
     <div className="wifimon">
       <div className="wifi-top">
@@ -113,6 +118,50 @@ function WifiMonitor() {
         <span>RSSI</span><b>{st === 'on' ? `${w.rssi} dBm` : '—'}</b>
       </div>
       {w.lastPayload && <code className="wifi-payload" title={w.lastPayload}>{w.lastPayload}</code>}
+    </div>
+  );
+}
+
+/** pencatat daya: arus saat ini/rata-rata dan perkiraan umur baterai */
+function PowerPanel() {
+  useLive(() => `${live.running}|${Math.round(sim.power.now.ma * 10)}|${Math.round(sim.power.avgMa * 10)}|${Math.round(sim.power.t)}`, 250);
+  const [bat, setBat] = useState(BATTERIES[1].id);
+  const pm = sim.power;
+  const cap = BATTERIES.find((x) => x.id === bat)?.mah ?? 3000;
+  const fmt = (ma: number) => (ma < 1 ? `${(ma * 1000).toFixed(0)} µA` : `${ma.toFixed(ma < 10 ? 1 : 0)} mA`);
+  const parts = useLab.getState().parts;
+  const top = pm.now.parts.slice(0, 3);
+  return (
+    <div className="powmon">
+      <div className="pow-top">
+        <b>Konsumsi daya</b>
+        <span className="pow-now">{live.running ? fmt(pm.now.ma) : '—'}</span>
+      </div>
+      {live.running && (
+        <>
+          <div className="pow-grid">
+            <span>Rata-rata</span><b>{fmt(pm.avgMa)}</b>
+            <span>Puncak</span><b>{fmt(pm.peak)}</b>
+            <span>Terpakai</span><b>{pm.mAh < 1 ? `${(pm.mAh * 1000).toFixed(1)} µAh` : `${pm.mAh.toFixed(2)} mAh`}</b>
+          </div>
+          {top.length > 0 && (
+            <div className="pow-parts">
+              {top.map((x) => (
+                <span key={x.id}>{parts[x.id] ? CATALOG[parts[x.id].type].short : x.id} <b>{fmt(x.ma)}</b></span>
+              ))}
+            </div>
+          )}
+          <label className="pow-bat">
+            <select value={bat} onChange={(e) => setBat(e.target.value)} aria-label="Pilih baterai untuk perkiraan umur">
+              {BATTERIES.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select>
+            <span>tahan ±<b>{pm.t >= 1 ? fmtDuration(pm.hours(cap)) : '…'}</b></span>
+          </label>
+          {sim.rt.sleep.active && (
+            <div className="note">Chip ESP32 saat deep sleep hanya ±10 µA; papan DevKit tetap ±6 mA karena regulator dan chip USB. Produk baterai memakai papan tanpa keduanya.</div>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -172,6 +221,23 @@ function Esp32Status() {
   );
 }
 
+/** pilihan alamat I²C modul (jumper/solder di papan modul) */
+function I2cAddr({ value, options, onChange, what }: { value: number; options: number[]; onChange: (v: number) => void; what: string }) {
+  const hx = (n: number) => '0x' + n.toString(16).toUpperCase();
+  return (
+    <div className="ctl">
+      <span className="ctl-top"><span>Alamat I²C {what}</span></span>
+      <div className="row" role="radiogroup" aria-label={`Alamat I²C ${what}`}>
+        {options.map((a) => (
+          <button key={a} type="button" role="radio" aria-checked={value === a} className={`btn ${value === a ? 'on' : ''}`} onClick={() => onChange(a)}>
+            <span>{hx(a)}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const KEYPAD_KEYS = [
   '1', '2', '3', 'A',
   '4', '5', '6', 'B',
@@ -219,6 +285,7 @@ function Controls({ part }: { part: PartInst }) {
     if (part.type === 'dht') return Math.round(Number(l?.temp ?? part.props.temp) * 10) / 10;
     if (part.type === 'mq2') return Math.round(Number(l?.ppm ?? part.props.ppm ?? 150));
     if (part.type === 'touchpad') return Math.round(Number(l?.value ?? 0));
+    if (part.type === 'sr595') return Number(l?.q ?? 0);
     if (part.type === 'hx711') return Math.round(Number(l?.grams ?? part.props.grams ?? 0));
     if (part.type === 'stepper') return Math.round(Number(l?.angle ?? 0));
     if (part.type === 'relay') return l?.on ? 1 : 0;
@@ -232,6 +299,7 @@ function Controls({ part }: { part: PartInst }) {
       return (
         <>
           <PinMonitor kind="uno" />
+          <PowerPanel />
           <button className="btn" onClick={() => useLab.getState().toggleUsb()} title="Klik untuk mencabut atau memasang kabel USB">
             <span>{usb ? 'Cabut kabel USB' : 'Pasang kabel USB'}</span>
           </button>
@@ -243,7 +311,30 @@ function Controls({ part }: { part: PartInst }) {
         <>
           <PinMonitor kind="esp32" />
           <WifiMonitor />
+          <div className="ctl">
+            <span className="ctl-top"><span>Sinyal router WiFi</span></span>
+            <div className="row" role="radiogroup" aria-label="Kualitas sinyal router WiFi">
+              {([['kuat', 'Kuat'], ['lemah', 'Lemah'], ['mati', 'Router mati']] as const).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="radio"
+                  aria-checked={(part.props.wifiSignal ?? 'kuat') === k}
+                  className={`btn ${(part.props.wifiSignal ?? 'kuat') === k ? 'on' : ''}`}
+                  onClick={() => set('wifiSignal', k)}
+                >
+                  <span>{lbl}</span>
+                </button>
+              ))}
+            </div>
+            {live.running && (part.props.wifiSignal ?? 'kuat') !== 'mati' && (
+              <button type="button" className="btn" onClick={() => sim.rt.routerOutage(10)} title="Router mati 10 detik lalu menyala lagi — uji kode sambung ulang">
+                <span>Restart router (10 dtk)</span>
+              </button>
+            )}
+          </div>
           <Esp32Status />
+          <PowerPanel />
           <label className="ctl">
             <span className="ctl-top"><span>Jam awal internet (NTP)</span></span>
             <input
@@ -479,19 +570,37 @@ function Controls({ part }: { part: PartInst }) {
       return <div className="note">Setiap kolom 5 lubang (<b>a–e</b> atau <b>f–j</b>) terhubung vertikal. Rel <b>+</b> dan <b>−</b> terhubung horizontal.</div>;
     case 'lcd':
       return (
-        <div className="note">
-          Gunakan pustaka <code>#include &lt;LiquidCrystal_I2C.h&gt;</code>. Sambung{' '}
-          <b>{hasEsp32 ? 'SDA → D21' : 'SDA → A4'}</b> dan <b>{hasEsp32 ? 'SCL → D22' : 'SCL → A5'}</b>.
-        </div>
+        <>
+          <I2cAddr value={Number(part.props.addr ?? 0x27)} options={[0x27, 0x3f]} onChange={(v) => set('addr', v)} what="LCD (PCF8574 / PCF8574A)" />
+          <div className="note">
+            Gunakan pustaka <code>#include &lt;LiquidCrystal_I2C.h&gt;</code>. Sambung{' '}
+            <b>{hasEsp32 ? 'SDA → D21' : 'SDA → A4'}</b> dan <b>{hasEsp32 ? 'SCL → D22' : 'SCL → A5'}</b>.
+          </div>
+        </>
       );
+    case 'sr595': {
+      const q = o | 0;
+      return (
+        <>
+          <div className="meter"><span>Isi latch (Q7…Q0)</span><b><code>{q.toString(2).padStart(8, '0')}</code> · {q}</b></div>
+          <div className="note">
+            <code>digitalWrite(STCP, LOW); shiftOut(DS, SHCP, MSBFIRST, nilai); digitalWrite(STCP, HIGH);</code> — bit 7 nilai menyala di Q7.
+            PWM pada <b>OE</b> meredupkan semua LED.
+          </div>
+        </>
+      );
+    }
     case 'seg7':
       return <div className="note">Gunakan pustaka <code>#include &lt;TM1637Display.h&gt;</code> dengan <code>TM1637Display(CLK, DIO)</code>.</div>;
     case 'oled':
       return (
-        <div className="note">
-          Gunakan pustaka <code>#include &lt;Adafruit_SSD1306.h&gt;</code>. Sambung{' '}
-          <b>{hasEsp32 ? 'SDA → D21' : 'SDA → A4'}</b> dan <b>{hasEsp32 ? 'SCL → D22' : 'SCL → A5'}</b>.
-        </div>
+        <>
+          <I2cAddr value={Number(part.props.addr ?? 0x3c)} options={[0x3c, 0x3d]} onChange={(v) => set('addr', v)} what="OLED SSD1306" />
+          <div className="note">
+            Gunakan pustaka <code>#include &lt;Adafruit_SSD1306.h&gt;</code>. Sambung{' '}
+            <b>{hasEsp32 ? 'SDA → D21' : 'SDA → A4'}</b> dan <b>{hasEsp32 ? 'SCL → D22' : 'SCL → A5'}</b>.
+          </div>
+        </>
       );
     case 'neopixel': {
       const px: number[] = Array.isArray(live.parts[part.id]?.pixels) ? live.parts[part.id].pixels : [];

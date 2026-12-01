@@ -557,6 +557,32 @@ const BEHAVIOR: Partial<Record<PartType, Behavior>> = {
       return miss.length ? [`pin ${miss.join(', ')} belum tersambung`] : [];
     },
   },
+  sr595: {
+    outV(pin, x) {
+      if (pin !== 'Q7S') return null;
+      if (!x.c.srPowered(x)) return x.ground('GND') ? 0 : null;
+      const st = x.c.srState(x.id);
+      return st.shift & 0x80 ? x.v('VCC') : 0;
+    },
+    update(x, _dt, o) {
+      const on = x.c.powered && x.c.srPowered(x);
+      const st = x.c.srState(x.id);
+      let bright = 1;
+      if (x.wired('OE')) {
+        const v = x.v('OE', true);
+        bright = v === null ? 1 : clamp01(1 - v / x.c.board.logicV);
+      }
+      o.on = on ? 1 : 0;
+      o.q = on ? st.latch : 0;
+      o.b = on ? bright : 0;
+    },
+    check(x) {
+      const out: string[] = [];
+      const miss = needs(x, ['VCC', 'GND', 'DS', 'SHCP', 'STCP']);
+      if (miss.length) out.push(`pin ${miss.join(', ')} belum tersambung`);
+      return out;
+    },
+  },
   touchpad: {
     update(x, _dt, o) {
       o.touched = x.props.touched ? 1 : 0;
@@ -866,6 +892,109 @@ export class Circuit implements IO {
     return null;
   }
 
+  /**
+   * Pin ESP32 hanya tahan 3,3 V. Peringatkan bila pin GPIO tersambung langsung ke rel 5 V, atau
+   * dikemudikan keluaran modul yang diberi daya 5 V (tombol, potensiometer, PIR, sensor DO/AO, …).
+   * ECHO HC-SR04 dan pull-up backpack I²C tidak dihitung: lazim di tutorial dan masih ditoleransi chip.
+   */
+  esp32Overvolt(): string[] {
+    const out: string[] = [];
+    const DRIVE: Partial<Record<PartType, string[]>> = {
+      button: ['OUT'], pot: ['OUT'], pir: ['OUT'], ir: ['OUT'], ldr: ['AO', 'DO', 'OUT'], soil: ['AO', 'DO'],
+      mq2: ['AO', 'DO'], rain: ['AO', 'DO'], joystick: ['VRX', 'VRY'],
+    };
+    for (const n of this.nets) {
+      const gpios = n.pins.filter((np) => np.type === 'esp32' && np.pin.uno !== undefined).map((np) => np.pin.label);
+      if (!gpios.length) continue;
+      const at = [...new Set(gpios)].join('/');
+      if (n.v5) {
+        out.push(`Pin ${at} ESP32 tersambung langsung ke 5 V — pin ESP32 hanya tahan 3,3 V dan bisa rusak. Pakai 3V3, atau pembagi tegangan (1 kΩ + 2 kΩ).`);
+        continue;
+      }
+      for (const np of n.pins) {
+        const pins = DRIVE[np.type];
+        if (!pins?.includes(np.pin.id)) continue;
+        const vcc = this.netOf.get(pinKey(np.partId, 'VCC'));
+        if (!vcc?.v5) continue;
+        out.push(
+          `${CATALOG[np.type].short} "${np.partId}" diberi daya 5 V sehingga ${np.pin.label} mengirim 5 V ke ${at} ESP32 (maks 3,3 V). ` +
+            'Sambungkan VCC modul ke 3V3, atau pakai pembagi tegangan / level shifter.',
+        );
+      }
+    }
+    return out;
+  }
+
+  /** modul diberi daya dari baterai terpisah (bukan dari papan) */
+  fromBattery(id: string): boolean {
+    const n = this.netOf.get(pinKey(id, 'VCC'));
+    return !!n && n.batP && !n.v5 && !n.v33;
+  }
+
+  /** keadaan register geser 74HC595 per modul */
+  private sr = new Map<string, { shift: number; latch: number; clk: number; lat: number; mr: number }>();
+  srState(id: string) {
+    let st = this.sr.get(id);
+    if (!st) this.sr.set(id, (st = { shift: 0, latch: 0, clk: 0, lat: 0, mr: 1 }));
+    return st;
+  }
+  srPowered(x: Ctx): boolean {
+    const v = x.v('VCC');
+    return v !== null && v >= 2 && x.ground('GND');
+  }
+  private srLevel(x: Ctx, pin: string, dflt: number): number {
+    if (!x.wired(pin)) return dflt;
+    const v = x.v(pin, false);
+    return v !== null && v >= this.board.logicV * 0.5 ? 1 : 0;
+  }
+
+  /**
+   * Dipanggil setiap kali sketsa menulis pin digital: modul berbasis tepi (74HC595) bereaksi di sini.
+   * Semua modul membaca DS lebih dulu, baru menggeser — seperti clock bersama di rangkaian berantai.
+   */
+  pinWritten(pin: number) {
+    const net = this.unoNet[pin];
+    if (!net) return;
+    const mods = this.parts.filter((p) => p.type === 'sr595');
+    if (!mods.length) return;
+    const shifts: [ReturnType<Circuit['srState']>, number][] = [];
+    for (const m of mods) {
+      const x = this.ctx.get(m.id)!;
+      const st = this.srState(m.id);
+      if (!this.srPowered(x)) { st.shift = 0; st.latch = 0; continue; }
+      const mr = this.srLevel(x, 'MR', 1);
+      if (!mr) { st.shift = 0; }
+      st.mr = mr;
+      const clk = this.srLevel(x, 'SHCP', 0);
+      if (clk && !st.clk && mr) shifts.push([st, this.srLevel(x, 'DS', 0)]);
+      st.clk = clk;
+    }
+    for (const [st, bit] of shifts) st.shift = ((st.shift << 1) | bit) & 0xff;
+    for (const m of mods) {
+      const x = this.ctx.get(m.id)!;
+      const st = this.srState(m.id);
+      const lat = this.srLevel(x, 'STCP', 0);
+      if (lat && !st.lat) st.latch = st.shift;
+      st.lat = lat;
+    }
+  }
+
+  /** perangkat I²C yang tersambung benar ke SDA/SCL papan & bertenaga */
+  i2cDevices(): { addr: number; type: string; id: string }[] {
+    const out: { addr: number; type: string; id: string }[] = [];
+    const [sda, scl] = this.board.i2cPins;
+    for (const p of this.parts) {
+      if (p.type !== 'lcd' && p.type !== 'oled') continue;
+      const x = this.ctx.get(p.id)!;
+      const vcc = x.v('VCC');
+      if (vcc === null || vcc < 2.5 || !x.ground('GND')) continue;
+      if (!x.net('SDA').uno.includes(sda) || !x.net('SCL').uno.includes(scl)) continue;
+      const a = Number(this.getProps(p.id).addr);
+      out.push({ addr: Number.isFinite(a) && a > 0 ? a : p.type === 'lcd' ? 0x27 : 0x3c, type: p.type, id: p.id });
+    }
+    return out;
+  }
+
   /** touchRead(): ±70 tanpa sentuhan, ±12 saat pelat disentuh (sedikit derau seperti sensor asli) */
   touchValue(pin: number): number {
     const n = this.unoNet[pin];
@@ -881,6 +1010,13 @@ export class Circuit implements IO {
     const n = this.netOf.get(pinKey(id, 'PAD'));
     const g = n?.uno.find((p) => TOUCH_GPIO.has(p));
     return g === undefined ? 0 : Math.round(this.touchValue(g));
+  }
+
+  /** kualitas sinyal WiFi pilihan pengguna di Inspector ESP32 */
+  wifiEnv(): 'kuat' | 'lemah' | 'mati' {
+    const esp = this.parts.find((p) => p.type === 'esp32');
+    const v = esp ? String(this.getProps(esp.id).wifiSignal ?? 'kuat') : 'kuat';
+    return v === 'lemah' || v === 'mati' ? v : 'kuat';
   }
 
   /** jam awal NTP pilihan pengguna ('HH:MM[:SS]'), '' = jam nyata */
@@ -1090,6 +1226,7 @@ export class Circuit implements IO {
 
   update(dt: number, out: Record<string, Record<string, any>>) {
     this.noiseT += dt;
+    if (!this.powered && this.sr.size) this.sr.clear();
     for (const p of this.parts) {
       const o = (out[p.id] ??= {});
       const beh = BEHAVIOR[p.type];
@@ -1245,6 +1382,7 @@ export class Circuit implements IO {
         if (uniq.length > 1) warnings.push(`Pin ${uniq.join(' dan ')} ${boardName} tersambung satu sama lain.`);
       }
     }
+    if (this.board.kind === 'esp32') warnings.push(...this.esp32Overvolt());
     for (const p of this.parts) {
       const beh = BEHAVIOR[p.type];
       if (!beh?.check) continue;

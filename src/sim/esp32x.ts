@@ -1,8 +1,9 @@
 // Paket 2 ESP32: PWM ledc, DAC, pin sentuh, Preferences (NVS), deep/light sleep, dan jam NTP.
 // Dipasang ke host oleh makeHost() hanya bila papannya ESP32.
-import { DeepSleepSignal, type Builtin, type ClassDef, type Interp, type RT } from './interp';
+import { DeepSleepSignal, TaskExit, type Builtin, type ClassDef, type FuncInfo, type Interp, type RT } from './interp';
 import type { Node } from './parser';
 import type { Board, NvsEntry, Runtime } from './arduino';
+import { BROADCAST } from './radio';
 
 const OUTPUT = 1;
 const WL_CONNECTED = 3;
@@ -152,6 +153,8 @@ export interface EspHelpers {
   syncWifi(clock: number): void;
   text(a: any[], n: Node, i: number): string;
   outText(it: Interp, n: Node, i: number, s: string, fn: string): void;
+  /** format argumen print/println (sama seperti Serial) */
+  fmt(a: any[], n: Node): string;
 }
 
 export function esp32Extras(rt: Runtime, h: EspHelpers) {
@@ -550,6 +553,7 @@ export function esp32Extras(rt: Runtime, h: EspHelpers) {
     b.wifi.rssi = 0;
     b.wifi.connectAt = -1;
     rt.net.reset();
+    rt.radio.reset();
     if (restart) {
       rt.events.push({ kind: 'sleep', msg: 'ESP32 di-restart oleh sketsa (esp_restart)' });
       it.clock += 300_000;
@@ -853,6 +857,326 @@ export function esp32Extras(rt: Runtime, h: EspHelpers) {
       getEfuseMac: { ret: 'int', ct: 'ulong', argc: [0, 0], fn: () => 0x28abcdef },
     },
   };
+
+  // ── Bluetooth Serial (ESP32 klasik) ──
+  const R = rt.radio;
+  const btRx = R.bt.rx;
+  const btPrint = (s: string, it: Interp) => {
+    it.clock += 30 + s.length * 8;
+    R.btWrite(s);
+  };
+  classes.BluetoothSerial = {
+    header: 'BluetoothSerial.h',
+    make: () => ({ timeout: 1000 }),
+    methods: {
+      begin: {
+        ret: 'bool', argc: [0, 2],
+        fn: (_s, a, it, n) => {
+          const name = a.length ? h.text(a, n, 0) : 'ESP32';
+          it.clock += 300_000; // tumpukan Bluetooth menyala ±0,3 dtk
+          R.btBegin(name);
+          return 1;
+        },
+      },
+      end: { ret: 'void', argc: [0, 0], fn: () => R.btEnd() },
+      hasClient: { ret: 'bool', argc: [0, 0], fn: () => (R.bt.connected ? 1 : 0) },
+      connected: { ret: 'bool', argc: [0, 1], fn: () => (R.bt.connected ? 1 : 0) },
+      isReady: { ret: 'bool', argc: [0, 2], fn: () => (R.bt.begun ? 1 : 0) },
+      available: { ret: 'int', argc: [0, 0], fn: () => btRx.length },
+      read: { ret: 'int', argc: [0, 0], fn: () => (btRx.length ? btRx.shift()! : -1) },
+      peek: { ret: 'int', argc: [0, 0], fn: () => (btRx.length ? btRx[0] : -1) },
+      flush: { ret: 'void', argc: [0, 0], fn: () => undefined },
+      setTimeout: { ret: 'void', argc: [1, 1], fn: (s, a) => { s.timeout = Math.max(0, +a[0] || 0); } },
+      setPin: { ret: 'bool', argc: [1, 2], fn: () => 1 },
+      enableSSP: { ret: 'void', argc: [0, 2], fn: () => undefined },
+      print: { ret: 'int', ct: 'uint', argc: [1, 2], fn: (_s, a, it, n) => { const t = h.fmt(a, n); btPrint(t, it); return t.length; } },
+      println: { ret: 'int', ct: 'uint', argc: [0, 2], fn: (_s, a, it, n) => { const t = h.fmt(a, n) + '\r\n'; btPrint(t, it); return t.length; } },
+      write: {
+        ret: 'int', ct: 'uint', argc: [1, 2],
+        fn: (_s, a, it, n) => {
+          const t = n.args[0].ty === 'str' ? String(a[0]) : String.fromCharCode(a[0] & 0xff);
+          btPrint(t, it);
+          return t.length;
+        },
+      },
+      readString: {
+        ret: 'str', bl: true, argc: [0, 0],
+        fn: (s, _a, it) => {
+          const t = String.fromCharCode(...btRx.splice(0));
+          it.clock += s.timeout * 1000;
+          return t;
+        },
+      },
+      readStringUntil: {
+        ret: 'str', bl: true, argc: [1, 1],
+        fn: (s, a, it) => {
+          const at = btRx.indexOf(a[0] & 0xff);
+          if (at < 0) {
+            const t = String.fromCharCode(...btRx.splice(0));
+            it.clock += s.timeout * 1000;
+            return t;
+          }
+          return String.fromCharCode(...btRx.splice(0, at + 1).slice(0, at));
+        },
+      },
+    },
+  };
+
+  // ── ESP-NOW ──
+  Object.assign(consts, {
+    ESP_NOW_SEND_SUCCESS: { v: 0, ty: 'int' },
+    ESP_NOW_SEND_FAIL: { v: 1, ty: 'int' },
+    ESP_NOW_ETH_ALEN: { v: 6, ty: 'int' },
+    ESP_NOW_MAX_DATA_LEN: { v: 250, ty: 'int' },
+    ESP_ERR_ESPNOW_NOT_INIT: { v: 0x3065, ty: 'int' },
+    ESP_ERR_ESPNOW_ARG: { v: 0x3066, ty: 'int' },
+    ESP_ERR_ESPNOW_NOT_FOUND: { v: 0x3069, ty: 'int' },
+    ESP_ERR_ESPNOW_EXIST: { v: 0x306c, ty: 'int' },
+    WIFI_IF_STA: { v: 0, ty: 'int' },
+    WIFI_IF_AP: { v: 1, ty: 'int' },
+  });
+  const macArg = (v: any, it: Interp, fn: string): number[] => {
+    if (!Array.isArray(v) || v.length < 6) throw it.rte(`${fn}: alamat MAC harus larik 6 byte, mis. uint8_t alamat[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};`);
+    return v.slice(0, 6).map((x: number) => x & 0xff);
+  };
+  const dataBytes = (v: any, len: number): number[] => {
+    if (Array.isArray(v)) return v.slice(0, len).map((x: number) => x & 0xff);
+    if (typeof v === 'string') {
+      const out: number[] = [];
+      for (let i = 0; i < len; i++) out.push(i < v.length ? v.charCodeAt(i) & 0xff : 0);
+      return out;
+    }
+    const out: number[] = [];
+    for (let i = 0; i < Math.min(len, 4); i++) out.push((Number(v) >>> (8 * i)) & 0xff);
+    return out;
+  };
+  const nowReady = (fn: string): boolean => {
+    if (R.now.inited) return true;
+    rt.warn(`${fn} sebelum esp_now_init() — panggil WiFi.mode(WIFI_STA) lalu esp_now_init() di setup()`, 'now-noinit:' + fn);
+    return false;
+  };
+  classes.esp_now_peer_info_t = {
+    header: 'esp_now.h',
+    make: () => ({ peer_addr: [0, 0, 0, 0, 0, 0], channel: 0, encrypt: 0, ifidx: 0 }),
+    methods: {
+      peer_addr: { ret: 'arr', st: 'byte', dims: 1, field: true, argc: [0, 0], fn: (s) => s.peer_addr },
+      channel: { ret: 'int', field: true, argc: [0, 0], fn: (s) => s.channel, set: (s, v) => { s.channel = v & 0xff; } },
+      encrypt: { ret: 'bool', field: true, argc: [0, 0], fn: (s) => s.encrypt, set: (s, v) => { s.encrypt = v ? 1 : 0; } },
+      ifidx: { ret: 'int', field: true, argc: [0, 0], fn: (s) => s.ifidx, set: (s, v) => { s.ifidx = v | 0; } },
+    },
+  };
+  Object.assign(fns, {
+    esp_now_init: {
+      ret: 'int', argc: [0, 0],
+      fn: (_a: any[], it: Interp) => {
+        if (!rt.wifiX.mode) {
+          rt.warn('esp_now_init() gagal: radio WiFi belum dinyalakan — panggil WiFi.mode(WIFI_STA) lebih dulu', 'now-mode');
+          return 0x3066;
+        }
+        it.clock += 20_000;
+        R.nowInit();
+        return 0;
+      },
+    },
+    esp_now_deinit: { ret: 'int', argc: [0, 0], fn: () => { R.now.inited = false; R.version++; return 0; } },
+    esp_now_add_peer: {
+      ret: 'int', argc: [1, 1],
+      fn: (a: any[], it: Interp) => {
+        if (!nowReady('esp_now_add_peer()')) return 0x3065;
+        const p = a[0];
+        if (!p || !Array.isArray(p.peer_addr)) throw it.rte('esp_now_add_peer(): argumen harus &peer dengan peer bertipe esp_now_peer_info_t');
+        if (p.encrypt) rt.warn('ESP-NOW terenkripsi butuh kunci LMK yang sama di kedua papan — simulator mengirim tanpa enkripsi', 'now-enc');
+        return R.nowAddPeer(p.peer_addr);
+      },
+    },
+    esp_now_del_peer: { ret: 'int', argc: [1, 1], fn: (a: any[], it: Interp) => R.nowDelPeer(macArg(a[0], it, 'esp_now_del_peer()')) },
+    esp_now_is_peer_exist: { ret: 'bool', argc: [1, 1], fn: (a: any[], it: Interp) => (R.isPeer(macArg(a[0], it, 'esp_now_is_peer_exist()')) ? 1 : 0) },
+    esp_now_send: {
+      ret: 'int', argc: [3, 3],
+      fn: (a: any[], it: Interp) => {
+        if (!nowReady('esp_now_send()')) return 0x3065;
+        const len = a[2] | 0;
+        if (len <= 0 || len > 250) {
+          rt.warn(`esp_now_send(): panjang data ${len} byte tidak valid — ESP-NOW mengirim 1 sampai 250 byte`, 'now-len');
+          return 0x3066;
+        }
+        const data = dataBytes(a[1], len);
+        it.clock += 300 + len * 8;
+        rt.board.wifi.txCount++;
+        rt.board.wifi.lastUrl = 'ESP-NOW';
+        rt.board.wifi.lastPayload = data.map((x) => (x >= 32 && x < 127 ? String.fromCharCode(x) : '.')).join('');
+        if (a[0] === 0) {
+          // NULL: kirim ke semua peer
+          if (!R.now.peers.length) return 0x3069;
+          for (const p of [...R.now.peers]) R.nowSend(p, data);
+          return 0;
+        }
+        const mac = macArg(a[0], it, 'esp_now_send()');
+        const r = R.nowSend(mac, data);
+        if (r === 0x3069) rt.warn('esp_now_send(): alamat tujuan belum didaftarkan — panggil esp_now_add_peer(&peer) dulu', 'now-nopeer');
+        return r;
+      },
+    },
+    esp_now_register_recv_cb: {
+      ret: 'int', argc: [1, 1],
+      cb: { arg: 0, params: ['arr', 'arr', 'num'], sig: 'void saatTerima(const uint8_t *mac, const uint8_t *data, int len)' },
+      fn: (a: any[]) => { rt.asyncCbs.nowRecv = a[0]; return 0; },
+    },
+    esp_now_register_send_cb: {
+      ret: 'int', argc: [1, 1],
+      cb: { arg: 0, params: ['arr', 'num'], sig: 'void saatTerkirim(const uint8_t *mac, esp_now_send_status_t status)' },
+      fn: (a: any[]) => { rt.asyncCbs.nowSend = a[0]; return 0; },
+    },
+    esp_now_unregister_recv_cb: { ret: 'int', argc: [0, 0], fn: () => { rt.asyncCbs.nowRecv = null; return 0; } },
+    esp_now_unregister_send_cb: { ret: 'int', argc: [0, 0], fn: () => { rt.asyncCbs.nowSend = null; return 0; } },
+  });
+  void BROADCAST;
+
+  // ── FreeRTOS: tugas, semaphore/mutex, antrean ──
+  const MAX_DELAY = 0xffffffff;
+  Object.assign(consts, {
+    portMAX_DELAY: { v: MAX_DELAY, ty: 'int' },
+    portTICK_PERIOD_MS: { v: 1, ty: 'int' },
+    configTICK_RATE_HZ: { v: 1000, ty: 'int' },
+    pdTRUE: { v: 1, ty: 'int' },
+    pdFALSE: { v: 0, ty: 'int' },
+    pdPASS: { v: 1, ty: 'int' },
+    pdFAIL: { v: 0, ty: 'int' },
+    errQUEUE_FULL: { v: 0, ty: 'int' },
+    tskNO_AFFINITY: { v: 0x7fffffff, ty: 'int' },
+    tskIDLE_PRIORITY: { v: 0, ty: 'int' },
+    configMAX_PRIORITIES: { v: 25, ty: 'int' },
+    APP_CPU_NUM: { v: 1, ty: 'int' },
+    PRO_CPU_NUM: { v: 0, ty: 'int' },
+  });
+  const sems = new Map<number, { max: number; count: number; owner: number; mutex: boolean }>();
+  const queues = new Map<number, { cap: number; items: number[] }>();
+  let nextObj = 0x3ffb0000;
+  const TASK_CB = { arg: 0, params: ['num'], sig: 'void tugas(void *param) { for (;;) { …; vTaskDelay(500 / portTICK_PERIOD_MS); } }' };
+  const spawn = (a: any[], it: Interp, n: Node, core: number): number => {
+    const f = a[0] as FuncInfo;
+    const name = h.text(a, n, 1);
+    const stack = a[2] | 0;
+    if (stack < 1024) rt.warn(`xTaskCreate("${name}"): stack ${stack} byte terlalu kecil — tugas yang memakai Serial butuh ±2048 atau lebih, kalau tidak ESP32 crash (stack overflow)`, 'task-stack:' + name);
+    if (it.tasks.filter((t) => !t.done).length >= 16) {
+      rt.warn('Terlalu banyak tugas FreeRTOS — memori ESP32 habis', 'task-many');
+      return 0;
+    }
+    const id = it.spawnTask(f, name, a[3] ?? 0, core);
+    const hn = n.args[5];
+    if (hn && hn.k === 'un' && hn.op === '&') it.setVar(hn.e, id);
+    it.clock += 150;
+    return 1;
+  };
+  /** tunggu (blok tugas) sampai `ok()` atau habis `ticks` ms; true = berhasil */
+  function* waitFor(it: Interp, ticks: number, ok: () => boolean): Generator<void, boolean, void> {
+    if (ok()) return true;
+    const limit = ticks >= MAX_DELAY ? Infinity : it.clock + Math.max(0, ticks) * 1000;
+    while (it.clock < limit) {
+      it.clock += 1000;
+      yield* it.tick();
+      if (ok()) return true;
+    }
+    return false;
+  }
+  const writeVar = (it: Interp, n: Node, i: number, v: number) => {
+    const arg = n.args[i];
+    if (arg && arg.k === 'un' && arg.op === '&') it.setVar(arg.e, v);
+    else throw it.rte('xQueueReceive(): argumen kedua harus alamat variabel, mis. xQueueReceive(antrean, &nilai, portMAX_DELAY)');
+  };
+  Object.assign(fns, {
+    xTaskCreate: { ret: 'int', argc: [6, 6], cb: TASK_CB, fn: (a: any[], it: Interp, n: Node) => spawn(a, it, n, 0x7fffffff) },
+    xTaskCreatePinnedToCore: {
+      ret: 'int', argc: [7, 7], cb: TASK_CB,
+      fn: (a: any[], it: Interp, n: Node) => {
+        const core = a[6] | 0;
+        if (core !== 0 && core !== 1 && core !== 0x7fffffff) rt.warn(`xTaskCreatePinnedToCore(): ESP32 hanya punya inti 0 dan 1, bukan ${core}`, 'task-core');
+        return spawn(a, it, n, core);
+      },
+    },
+    vTaskDelay: {
+      ret: 'void', argc: [1, 1], bl: true, gen: true,
+      *fn(a: any[], it: Interp) {
+        const t = Math.max(0, +a[0] || 0);
+        if (rt.inIsr) { rt.warn('vTaskDelay() tidak boleh dipanggil di dalam ISR/callback', 'isr-vtd'); return; }
+        it.clock += t * 1000;
+        yield* it.tick();
+      },
+    },
+    vTaskDelete: {
+      ret: 'void', argc: [1, 1],
+      fn: (a: any[], it: Interp) => {
+        const id = a[0] | 0;
+        if (id === 0 || (it.cur && it.cur.id === id)) throw new TaskExit();
+        if (!it.killTask(id)) rt.warn('vTaskDelete(): tugas tidak ditemukan (sudah berhenti?)', 'task-del');
+      },
+    },
+    vTaskSuspend: { ret: 'void', argc: [1, 1], bl: true, gen: true, *fn(a: any[], it: Interp) { it.suspendTask(a[0] | 0, true); yield* it.tick(); } },
+    vTaskResume: { ret: 'void', argc: [1, 1], fn: (a: any[], it: Interp) => { it.suspendTask(a[0] | 0, false); } },
+    taskYIELD: { ret: 'void', argc: [0, 0], bl: true, gen: true, *fn(_a: any[], it: Interp) { it.clock += 5; yield* it.tick(); } },
+    pdMS_TO_TICKS: { ret: 'int', ct: 'ulong', argc: [1, 1], fn: (a: any[]) => Math.max(0, Math.trunc(+a[0] || 0)) },
+    xTaskGetTickCount: { ret: 'int', ct: 'ulong', argc: [0, 0], fn: (_a: any[], it: Interp) => Math.floor((it.clock - it.bootClock) / 1000) >>> 0 },
+    xPortGetCoreID: { ret: 'int', argc: [0, 0], fn: (_a: any[], it: Interp) => { const c = it.cur?.core ?? 1; return c === 0x7fffffff ? (it.cur?.id ?? 0) % 2 : c; } },
+    uxTaskGetStackHighWaterMark: { ret: 'int', ct: 'uint', argc: [1, 1], fn: () => 1340 },
+    pcTaskGetName: { ret: 'str', argc: [1, 1], fn: (a: any[], it: Interp) => { const id = a[0] | 0; return (id === 0 ? it.cur : it.tasks.find((t) => t.id === id))?.name ?? ''; } },
+    xSemaphoreCreateMutex: { ret: 'int', argc: [0, 0], fn: () => { const id = ++nextObj; sems.set(id, { max: 1, count: 1, owner: -1, mutex: true }); return id; } },
+    xSemaphoreCreateBinary: { ret: 'int', argc: [0, 0], fn: () => { const id = ++nextObj; sems.set(id, { max: 1, count: 0, owner: -1, mutex: false }); return id; } },
+    xSemaphoreCreateCounting: { ret: 'int', argc: [2, 2], fn: (a: any[]) => { const id = ++nextObj; sems.set(id, { max: a[0] | 0, count: a[1] | 0, owner: -1, mutex: false }); return id; } },
+    xSemaphoreTake: {
+      ret: 'int', argc: [2, 2], bl: true, gen: true,
+      *fn(a: any[], it: Interp) {
+        const sm = sems.get(a[0] | 0);
+        if (!sm) { rt.warn('xSemaphoreTake(): semaphore belum dibuat — panggil xSemaphoreCreateMutex() di setup()', 'sem-null'); return 0; }
+        const ok = yield* waitFor(it, a[1] >>> 0, () => sm.count > 0);
+        if (!ok) return 0;
+        sm.count--;
+        sm.owner = it.cur?.id ?? 0;
+        return 1;
+      },
+    },
+    xSemaphoreGive: {
+      ret: 'int', argc: [1, 1],
+      fn: (a: any[], it: Interp) => {
+        const sm = sems.get(a[0] | 0);
+        if (!sm) return 0;
+        if (sm.mutex && sm.owner !== (it.cur?.id ?? 0) && sm.count === 0) {
+          rt.warn('xSemaphoreGive(): mutex dilepas oleh tugas yang tidak memegangnya', 'sem-owner');
+        }
+        if (sm.count >= sm.max) return 0;
+        sm.count++;
+        sm.owner = -1;
+        return 1;
+      },
+    },
+    xQueueCreate: {
+      ret: 'int', argc: [2, 2],
+      fn: (a: any[]) => { const id = ++nextObj; queues.set(id, { cap: Math.max(1, a[0] | 0), items: [] }); return id; },
+    },
+    xQueueSend: {
+      ret: 'int', argc: [3, 3], bl: true, gen: true,
+      *fn(a: any[], it: Interp) {
+        const q = queues.get(a[0] | 0);
+        if (!q) { rt.warn('xQueueSend(): antrean belum dibuat — panggil xQueueCreate() di setup()', 'q-null'); return 0; }
+        const ok = yield* waitFor(it, a[2] >>> 0, () => q.items.length < q.cap);
+        if (!ok) return 0;
+        q.items.push(+a[1] || 0);
+        return 1;
+      },
+    },
+    xQueueReceive: {
+      ret: 'int', argc: [3, 3], bl: true, gen: true,
+      *fn(a: any[], it: Interp, n: Node) {
+        const q = queues.get(a[0] | 0);
+        if (!q) { rt.warn('xQueueReceive(): antrean belum dibuat', 'q-null'); return 0; }
+        const ok = yield* waitFor(it, a[2] >>> 0, () => q.items.length > 0);
+        if (!ok) return 0;
+        writeVar(it, n, 1, q.items.shift()!);
+        return 1;
+      },
+    },
+    uxQueueMessagesWaiting: { ret: 'int', argc: [1, 1], fn: (a: any[]) => queues.get(a[0] | 0)?.items.length ?? 0 },
+  });
+  Object.assign(fns, { xQueueSendToBack: fns.xQueueSend });
 
   return { fns, consts, classes, deepSleep };
 }

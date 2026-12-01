@@ -5,6 +5,7 @@ import {
 } from './interp';
 import { NetSim } from './net';
 import { esp32Extras, printTm } from './esp32x';
+import { RadioSim } from './radio';
 import type { Node } from './parser';
 
 export type BoardKind = 'uno' | 'esp32';
@@ -29,7 +30,15 @@ export const ESP32_ANALOG: Record<string, number> = {
 export const WL_IDLE_STATUS = 0;
 export const WL_NO_SSID_AVAIL = 1;
 export const WL_CONNECTED = 3;
+export const WL_CONNECT_FAILED = 4;
+export const WL_CONNECTION_LOST = 5;
 export const WL_DISCONNECTED = 6;
+/** jaringan WiFi di sekitar (hasil WiFi.scanNetworks); jaringan rumah = SSID yang dipakai sketsa */
+export const NEARBY_WIFI = [
+  { ssid: 'Sekolah-Lab', rssi: -67, enc: 3 },
+  { ssid: 'Warung Kopi Gratis', rssi: -79, enc: 0 },
+  { ssid: 'Tetangga_2G', rssi: -84, enc: 3 },
+];
 export const WIFI_STA = 1;
 export const WIFI_AP = 2;
 export const WIFI_AP_STA = 3;
@@ -285,6 +294,12 @@ export interface IO {
   touchValue?(pin: number): number;
   /** jam awal NTP yang diatur di Inspector ESP32 ('HH:MM' / 'HH:MM:SS'), '' = jam nyata */
   ntpStart?(): string;
+  /** kualitas sinyal router WiFi dari Inspector ESP32 */
+  wifiEnv?(): 'kuat' | 'lemah' | 'mati';
+  /** sketsa baru saja menulis pin digital (modul berbasis tepi seperti 74HC595) */
+  pinWritten?(pin: number): void;
+  /** perangkat I²C yang menjawab (alamat 7-bit) */
+  i2cDevices?(): { addr: number; type: string; id: string }[];
 }
 
 /** isi flash NVS (Preferences): namespace → kunci → nilai bertipe */
@@ -298,7 +313,7 @@ export const WAKE_TIMER = 4;
 export const WAKE_TOUCHPAD = 5;
 
 /** kejadian papan untuk log UI (tidur/bangun) */
-export interface BoardEvent { kind: 'sleep' | 'wake'; msg: string }
+export interface BoardEvent { kind: 'sleep' | 'wake' | 'wifi'; msg: string }
 
 // ───────────────────────── ArduinoJson ─────────────────────────
 // Nilai JSON disimpan sebagai nilai JS (Map menjaga urutan kunci seperti ArduinoJson).
@@ -617,6 +632,15 @@ export class Runtime {
   board = new Board();
   /** jaringan tiruan: web server di papan & broker MQTT */
   readonly net = new NetSim();
+  /** Bluetooth Serial & ESP-NOW tiruan */
+  readonly radio = new RadioSim();
+  /** callback asinkron (ESP-NOW) yang menunggu dijalankan di titik jeda */
+  asyncCbs = { nowRecv: null as FuncInfo | null, nowSend: null as FuncInfo | null };
+
+  /** perlu memeriksa interupsi/callback di titik jeda (delay dipotong per frame) */
+  needsTick(): boolean {
+    return this.irqs.size > 0 || !!this.asyncCbs.nowRecv || !!this.asyncCbs.nowSend;
+  }
   rx: number[] = [];
   serialBegun = false;
   baud = 0;
@@ -663,6 +687,79 @@ export class Runtime {
     pins: new Map<number, number>(),
   };
   events: BoardEvent[] = [];
+  /** interupsi pin yang terpasang: pin → mode, ISR, level terakhir */
+  irqs = new Map<number, { mode: number; fn: FuncInfo; last: number; name: string }>();
+  /** noInterrupts() menonaktifkan, interrupts() mengaktifkan lagi */
+  irqEnabled = true;
+  /** sedang menjalankan ISR (ISR tidak bersarang) */
+  inIsr = false;
+  /** jumlah ISR yang sudah dijalankan (untuk UI/test) */
+  isrCount = 0;
+  /** WiFi realistis: router mati sementara, auto-reconnect, gagal sambung */
+  wifiX = { outageUntil: -1, pendingOutage: 0, failAt: -1, autoReconnect: true, manualOff: false, wasUp: false, mode: 0 };
+
+  /** UI: router dimatikan selama `sec` detik (diterapkan pada jam simulasi berikutnya) */
+  routerOutage(sec: number) {
+    this.wifiX.pendingOutage = Math.max(0, sec);
+  }
+
+  wifiEnv(): 'kuat' | 'lemah' | 'mati' {
+    return this.io?.wifiEnv?.() ?? 'kuat';
+  }
+
+  /** jeda sambung WiFi (µs) sesuai kualitas sinyal */
+  wifiConnectUs(): number {
+    return this.wifiEnv() === 'lemah' ? 4_500_000 : 1_200_000;
+  }
+
+  /** perbarui keadaan WiFi pada jam `clock`: router mati, sambung ulang otomatis, RSSI */
+  wifiTick(clock: number) {
+    const b = this.board;
+    if (b.kind !== 'esp32') return;
+    const w = b.wifi;
+    const x = this.wifiX;
+    if (x.pendingOutage > 0) {
+      x.outageUntil = clock + x.pendingOutage * 1e6;
+      x.pendingOutage = 0;
+    }
+    const env = this.wifiEnv();
+    const down = env === 'mati' || clock < x.outageUntil;
+    if (w.connectAt >= 0 && clock >= w.connectAt && !down) {
+      w.status = WL_CONNECTED;
+      w.ip = '192.168.1.42';
+      w.connectAt = -1;
+    }
+    if (down) {
+      if (w.status === WL_CONNECTED) {
+        w.status = WL_CONNECTION_LOST;
+        w.ip = '0.0.0.0';
+        w.rssi = 0;
+        x.wasUp = true;
+        if (this.net.mqtt.connected) this.net.mqttDisconnect();
+        this.events.push({ kind: 'wifi', msg: 'WiFi terputus — router tidak menjawab' });
+      }
+      if (w.connectAt >= 0) {
+        w.connectAt = -1;
+        x.failAt = clock + 2_500_000;
+      }
+      if (x.failAt >= 0 && clock >= x.failAt) {
+        x.failAt = -1;
+        if (w.status !== WL_CONNECTION_LOST) w.status = WL_NO_SSID_AVAIL;
+      }
+    } else {
+      x.failAt = -1;
+      const lost = w.status === WL_CONNECTION_LOST || w.status === WL_NO_SSID_AVAIL;
+      if (lost && w.ssid && x.autoReconnect && !x.manualOff && w.connectAt < 0) {
+        w.connectAt = clock + this.wifiConnectUs();
+        this.events.push({ kind: 'wifi', msg: 'Router menyala lagi — ESP32 menyambung ulang otomatis' });
+      }
+    }
+    if (w.status === WL_CONNECTED) {
+      // RSSI berfluktuasi sedikit
+      const base = env === 'lemah' ? -82 : -54;
+      w.rssi = base + Math.round(Math.sin(clock / 7.3e5) * 2 + Math.sin(clock / 2.9e6) * 1.5);
+    }
+  }
 
   constructor(
     public io: IO,
@@ -700,6 +797,18 @@ export class Runtime {
 
   /** keadaan periferal yang hilang saat chip reboot (termasuk bangun dari deep sleep) */
   resetPeripherals() {
+    const x = this.wifiX;
+    x.failAt = -1;
+    x.autoReconnect = true;
+    x.manualOff = false;
+    x.wasUp = false;
+    x.mode = 0;
+    this.irqs.clear();
+    this.asyncCbs.nowRecv = null;
+    this.asyncCbs.nowSend = null;
+    this.radio.reset();
+    this.irqEnabled = true;
+    this.inIsr = false;
     this.ledc.api = '';
     this.ledc.ch.clear();
     this.ledc.pins.clear();
@@ -816,6 +925,28 @@ export function makeHost(rt: Runtime): Host {
     }
   };
 
+  /** nomor interupsi → pin. Uno: hanya interupsi 0 (D2) dan 1 (D3); ESP32: semua GPIO */
+  const irqPin = (num: number, it: Interp, fn: string): number => {
+    if (b.kind === 'esp32') {
+      if (!ESP32_PINS.has(num)) {
+        rt.warn(`${fn}(): GPIO${num} tidak ada di ESP32 DevKit — tulis ${fn}(digitalPinToInterrupt(pin), …)`, 'irqpin' + num);
+        return -1;
+      }
+      return num;
+    }
+    if (num === 0) return 2;
+    if (num === 1) return 3;
+    rt.warn(
+      num === -1
+        ? `${fn}(): pin itu tidak mendukung interupsi di Arduino Uno — hanya D2 dan D3 yang bisa`
+        : `${fn}(${num}, …): Arduino Uno hanya punya interupsi 0 (D2) dan 1 (D3). Tulis ${fn}(digitalPinToInterrupt(2), …)`,
+      'irqnum' + num,
+    );
+    void it;
+    return -1;
+  };
+  const irqLevel = (p: number): number => (b.mode[p] === OUTPUT ? b.out[p] : rt.io.digitalIn(p) ? 1 : 0);
+
   const math1 = (f: (x: number) => number): Builtin => ({ ret: 'float', argc: [1, 1], fn: (a) => f(+a[0]) });
   const chr1 = (f: (c: string) => boolean): Builtin => ({
     ret: 'bool', argc: [1, 1], fn: (a) => (f(String.fromCharCode(a[0] & 0xff)) ? 1 : 0),
@@ -830,8 +961,10 @@ export function makeHost(rt: Runtime): Host {
       ret: 'void', argc: [2, 2],
       fn: (a, it) => {
         const p = pin(a[0], it, 'pinMode');
-        const m = a[1] | 0;
-        if (m < 0 || m > 2) throw it.rte('pinMode(): mode harus INPUT, OUTPUT, atau INPUT_PULLUP');
+        let m = a[1] | 0;
+        // ESP32: INPUT_PULLDOWN (pin mengambang dibaca LOW — sama seperti bawaan simulator)
+        if (m === 9 && b.kind === 'esp32') m = INPUT;
+        if (m < 0 || m > 2) throw it.rte(`pinMode(): mode harus INPUT, OUTPUT, ${b.kind === 'esp32' ? 'INPUT_PULLUP, atau INPUT_PULLDOWN' : 'atau INPUT_PULLUP'}`);
         if (m === OUTPUT) guardOutput(p, it, 'pinMode');
         it.clock += 3;
         b.setMode(p, m, it.clock);
@@ -849,7 +982,10 @@ export function makeHost(rt: Runtime): Host {
             `digitalWrite(${pinName(p, b.kind)}, …) tanpa pinMode(${pinName(p, b.kind)}, OUTPUT) — pin belum menjadi keluaran, hanya pull-up lemah`,
             'nomode' + p,
           );
-        } else rt.checkShorts();
+        } else {
+          rt.checkShorts();
+          rt.io.pinWritten?.(p);
+        }
       },
     },
     digitalRead: {
@@ -902,7 +1038,27 @@ export function makeHost(rt: Runtime): Host {
         rt.checkShorts();
       },
     },
-    delay: { ret: 'void', bl: true, argc: [1, 1], fn: (a, it) => { it.clock += Math.max(0, +a[0] || 0) * 1000; } },
+    delay: {
+      ret: 'void', bl: true, gen: true, argc: [1, 1],
+      *fn(a, it) {
+        const end = it.clock + Math.max(0, +a[0] || 0) * 1000;
+        if (rt.inIsr) {
+          rt.warn('delay() di dalam ISR (fungsi interupsi) tidak berjalan semestinya — di papan asli millis() berhenti selama ISR. Buat ISR sesingkat mungkin: cukup ubah variabel volatile.', 'isr-delay');
+          return;
+        }
+        if (!rt.needsTick()) {
+          it.clock = end;
+          // FreeRTOS: delay() memblokir tugas ini dan menyerahkan CPU ke tugas lain
+          if (it.multitask) yield* it.tick();
+          return;
+        }
+        // interupsi aktif: tidur per potongan frame agar ISR bisa menyela delay()
+        while (it.clock < end) {
+          if (it.deadline > it.clock) it.clock = Math.min(end, it.deadline);
+          if (it.clock < end) yield* it.tick();
+        }
+      },
+    },
     delayMicroseconds: { ret: 'void', bl: true, argc: [1, 1], fn: (a, it) => { it.clock += Math.max(0, +a[0] || 0); } },
     millis: { ret: 'int', ct: 'ulong', argc: [0, 0], fn: (_a, it) => Math.floor((it.clock - it.bootClock) / 1000) >>> 0 },
     micros: { ret: 'int', ct: 'ulong', argc: [0, 0], fn: (_a, it) => (Math.floor((it.clock - it.bootClock) / 4) * 4) >>> 0 },
@@ -1009,15 +1165,131 @@ export function makeHost(rt: Runtime): Host {
     makeKeymap: { ret: 'same', argc: [1, 1], fn: (a) => a[0] },
 
     // ── lain-lain ──
-    digitalPinToInterrupt: { ret: 'int', argc: [1, 1], fn: (a) => a[0] },
-    interrupts: { ret: 'void', fn: () => undefined },
-    noInterrupts: { ret: 'void', fn: () => undefined },
+    digitalPinToInterrupt: {
+      ret: 'int', argc: [1, 1],
+      fn: (a) => {
+        const p = a[0] | 0;
+        if (b.kind === 'esp32') return ESP32_PINS.has(p) ? p : -1;
+        return p === 2 ? 0 : p === 3 ? 1 : -1;
+      },
+    },
+    interrupts: { ret: 'void', fn: () => { rt.irqEnabled = true; } },
+    noInterrupts: { ret: 'void', fn: () => { rt.irqEnabled = false; } },
+    sei: { ret: 'void', fn: () => { rt.irqEnabled = true; } },
+    cli: { ret: 'void', fn: () => { rt.irqEnabled = false; } },
     yield: { ret: 'void', fn: () => undefined },
-    attachInterrupt: unsupported('attachInterrupt'),
-    detachInterrupt: unsupported('detachInterrupt'),
-    shiftOut: unsupported('shiftOut'),
-    shiftIn: unsupported('shiftIn'),
+    attachInterrupt: {
+      ret: 'void', argc: [3, 3], cb: { arg: 1, params: [], sig: 'void hitung() { jumlah++; }' },
+      fn: (a, it, n) => {
+        const p = irqPin(a[0] | 0, it, 'attachInterrupt');
+        if (p < 0) return;
+        const mode = a[2] | 0;
+        if (mode < 0 || mode > 3) throw it.rte('attachInterrupt(): mode harus RISING, FALLING, CHANGE, atau LOW');
+        b.touched[p] = 1;
+        rt.irqs.set(p, { mode, fn: a[1], last: irqLevel(p), name: n.args[1]?.name ?? 'ISR' });
+      },
+    },
+    detachInterrupt: {
+      ret: 'void', argc: [1, 1],
+      fn: (a, it) => {
+        const p = irqPin(a[0] | 0, it, 'detachInterrupt');
+        if (p >= 0) rt.irqs.delete(p);
+      },
+    },
+    shiftOut: {
+      ret: 'void', argc: [4, 4],
+      fn: (a, it) => {
+        const dp = pin(a[0], it, 'shiftOut');
+        const cp = pin(a[1], it, 'shiftOut');
+        guardOutput(dp, it, 'shiftOut');
+        guardOutput(cp, it, 'shiftOut');
+        if (b.mode[dp] !== OUTPUT || b.mode[cp] !== OUTPUT) {
+          rt.warn(`shiftOut(): pin data (${pinName(dp, b.kind)}) dan clock (${pinName(cp, b.kind)}) harus pinMode(…, OUTPUT) lebih dulu`, 'shiftmode' + dp + ':' + cp);
+          return;
+        }
+        const v = a[3] & 0xff;
+        const msb = (a[2] | 0) === 1;
+        const bitUs = b.kind === 'esp32' ? 2 : 14;
+        for (let i = 0; i < 8; i++) {
+          const bit = msb ? (v >> (7 - i)) & 1 : (v >> i) & 1;
+          b.dWrite(dp, bit, it.clock);
+          rt.io.pinWritten?.(dp);
+          it.clock += bitUs / 2;
+          b.dWrite(cp, 1, it.clock);
+          rt.io.pinWritten?.(cp);
+          it.clock += bitUs / 2;
+          b.dWrite(cp, 0, it.clock);
+          rt.io.pinWritten?.(cp);
+        }
+        rt.checkShorts();
+      },
+    },
+    shiftIn: {
+      ret: 'int', ct: 'byte', argc: [3, 3],
+      fn: (a, it) => {
+        const dp = pin(a[0], it, 'shiftIn');
+        const cp = pin(a[1], it, 'shiftIn');
+        guardOutput(cp, it, 'shiftIn');
+        const msb = (a[2] | 0) === 1;
+        let v = 0;
+        for (let i = 0; i < 8; i++) {
+          b.dWrite(cp, 1, it.clock);
+          rt.io.pinWritten?.(cp);
+          const bit = rt.io.digitalIn(dp) ? 1 : 0;
+          v |= msb ? bit << (7 - i) : bit << i;
+          it.clock += b.kind === 'esp32' ? 2 : 14;
+          b.dWrite(cp, 0, it.clock);
+          rt.io.pinWritten?.(cp);
+        }
+        b.touched[dp] = 1;
+        return v;
+      },
+    },
     analogReference: { ret: 'void', fn: () => undefined },
+    memcpy: {
+      ret: 'void', argc: [3, 3],
+      fn: (a, it, node) => {
+        const dst = a[0];
+        const src = a[1];
+        const at = (i: number): number =>
+          Array.isArray(src) ? (src[i] ?? 0) & 0xff : typeof src === 'string' ? (i < src.length ? src.charCodeAt(i) & 0xff : 0) : (src >>> (8 * i)) & 0xff;
+        if (typeof dst === 'string') {
+          // larik char tujuan: timpa n karakter pertama; teks berakhir di byte 0 pertama
+          const n = Math.max(0, a[2] | 0);
+          let t = '';
+          for (let i = 0; i < n; i++) t += String.fromCharCode(at(i));
+          t += dst.slice(n);
+          const z = t.indexOf('\0');
+          outText(it, node, 0, z >= 0 ? t.slice(0, z) : t, 'memcpy');
+          it.clock += 1 + n / 4;
+          return;
+        }
+        if (!Array.isArray(dst)) throw it.rte('memcpy(): tujuan harus larik (mis. byte data[6] atau char teks[32]) — salin ke struct belum didukung');
+        const n = Math.max(0, a[2] | 0);
+        if (n > dst.length) throw it.rte(`memcpy(): menyalin ${n} byte ke larik berukuran ${dst.length} — melewati batas memori`);
+        for (let i = 0; i < n; i++) dst[i] = at(i);
+        it.clock += 1 + n / 4;
+      },
+    },
+    memset: {
+      ret: 'void', argc: [3, 3],
+      fn: (a, it) => {
+        const dst = a[0];
+        if (!Array.isArray(dst)) throw it.rte('memset(): tujuan harus larik');
+        const n = Math.max(0, a[2] | 0);
+        if (n > dst.length) throw it.rte(`memset(): mengisi ${n} byte ke larik berukuran ${dst.length} — melewati batas memori`);
+        for (let i = 0; i < n; i++) dst[i] = a[1] & 0xff;
+      },
+    },
+    memcmp: {
+      ret: 'int', argc: [3, 3],
+      fn: (a) => {
+        const n = Math.max(0, a[2] | 0);
+        const at = (v: any, i: number) => (Array.isArray(v) ? (v[i] ?? 0) & 0xff : typeof v === 'string' ? (v.charCodeAt(i) || 0) & 0xff : 0);
+        for (let i = 0; i < n; i++) { const d = at(a[0], i) - at(a[1], i); if (d) return d; }
+        return 0;
+      },
+    },
   };
 
   const consts: Record<string, { v: any; ty: RT }> = {
@@ -1033,6 +1305,13 @@ export function makeHost(rt: Runtime): Host {
     WL_NO_SSID_AVAIL: { v: WL_NO_SSID_AVAIL, ty: 'int' },
     WL_CONNECTED: { v: WL_CONNECTED, ty: 'int' },
     WL_DISCONNECTED: { v: WL_DISCONNECTED, ty: 'int' },
+    WL_CONNECT_FAILED: { v: WL_CONNECT_FAILED, ty: 'int' },
+    WL_CONNECTION_LOST: { v: WL_CONNECTION_LOST, ty: 'int' },
+    WL_SCAN_COMPLETED: { v: 2, ty: 'int' },
+    WIFI_AUTH_OPEN: { v: 0, ty: 'int' },
+    WIFI_AUTH_WPA2_PSK: { v: 3, ty: 'int' },
+    HTTPC_ERROR_CONNECTION_REFUSED: { v: -1, ty: 'int' },
+    HTTPC_ERROR_READ_TIMEOUT: { v: -11, ty: 'int' },
     WIFI_STA: { v: WIFI_STA, ty: 'int' },
     WIFI_AP: { v: WIFI_AP, ty: 'int' },
     WIFI_AP_STA: { v: WIFI_AP_STA, ty: 'int' },
@@ -1076,12 +1355,14 @@ export function makeHost(rt: Runtime): Host {
     for (const k of ['ledcAttach', 'ledcSetup', 'ledcAttachPin', 'ledcWrite', 'ledcWriteTone', 'ledcFade']) {
       idHints[k] = onlyEsp(`${k}()`, 'di Arduino Uno pakai analogWrite(pin, 0–255) pada pin ~3, 5, 6, 9, 10, 11');
     }
+    idHints.INPUT_PULLDOWN = 'INPUT_PULLDOWN hanya ada di ESP32 — Arduino Uno hanya punya pull-up internal (INPUT_PULLUP); pakai resistor pull-down 10 kΩ di luar';
     idHints.dacWrite = onlyEsp('dacWrite()', 'Arduino Uno tidak punya DAC; pakai analogWrite() (PWM)');
     idHints.touchRead = onlyEsp('touchRead()', 'di Arduino Uno pakai modul tombol atau sensor sentuh TTP223 dengan digitalRead()');
     for (const k of ['configTime', 'configTzTime', 'getLocalTime']) idHints[k] = onlyEsp(`${k}()`, 'jam internet (NTP) butuh WiFi');
     for (const k of ['esp_deep_sleep_start', 'esp_sleep_enable_timer_wakeup', 'esp_sleep_enable_ext0_wakeup']) idHints[k] = onlyEsp(`${k}()`, 'pilih papan ESP32 DevKit V1');
   }
   if (b.kind === 'esp32') {
+    consts.INPUT_PULLDOWN = { v: 9, ty: 'int' };
     consts.VP = { v: 36, ty: 'int' };
     consts.VN = { v: 39, ty: 'int' };
     for (const p of ESP32_PINS) {
@@ -1267,8 +1548,8 @@ export function makeHost(rt: Runtime): Host {
     header: 'LiquidCrystal_I2C.h',
     make: (a) => ({ addr: a[0] ?? 0x27, cols: a[1] ?? 16, rows: a[2] ?? 2 }),
     methods: {
-      init: { ret: 'void', fn: () => { const [sda, scl] = b.i2cPins; b.lcd.on = true; b.touched[sda] = 1; b.touched[scl] = 1; } },
-      begin: { ret: 'void', argc: [0, 2], fn: () => { const [sda, scl] = b.i2cPins; b.lcd.on = true; b.touched[sda] = 1; b.touched[scl] = 1; } },
+      init: { ret: 'void', fn: (s) => { const [sda, scl] = b.i2cPins; b.lcd.on = i2cCheck('lcd', s.addr, 'LCD'); b.touched[sda] = 1; b.touched[scl] = 1; } },
+      begin: { ret: 'void', argc: [0, 2], fn: (s) => { const [sda, scl] = b.i2cPins; b.lcd.on = i2cCheck('lcd', s.addr, 'LCD'); b.touched[sda] = 1; b.touched[scl] = 1; } },
       backlight: { ret: 'void', fn: () => { b.lcd.backlight = true; } },
       noBacklight: { ret: 'void', fn: () => { b.lcd.backlight = false; } },
       clear: {
@@ -1368,19 +1649,65 @@ export function makeHost(rt: Runtime): Host {
   };
 
   // ── TwoWire (Wire) ──
+  const hex2 = (n: number) => '0x' + (n & 0x7f).toString(16).toUpperCase().padStart(2, '0');
+  /** apakah perangkat I²C di alamat ini menjawab (ACK) */
+  const i2cAck = (addr: number) => (rt.io.i2cDevices?.() ?? []).some((d) => d.addr === (addr & 0x7f));
   const TwoWire: ClassDef = {
     header: '',
-    make: () => ({}),
+    make: () => ({ tx: -1, begun: false, rx: [] as number[] }),
     methods: {
       begin: {
-        ret: 'void', argc: [0, 2],
-        fn: () => {
+        ret: 'bool', argc: [0, 3],
+        fn: (s) => {
           const [sda, scl] = b.i2cPins;
           b.touched[sda] = 1;
           b.touched[scl] = 1;
+          s.begun = true;
+          return 1;
         },
       },
+      setClock: { ret: 'void', argc: [1, 1], fn: () => undefined },
+      beginTransmission: {
+        ret: 'void', argc: [1, 1],
+        fn: (s, a) => {
+          if (!s.begun) rt.warn('Wire.beginTransmission() sebelum Wire.begin() — panggil Wire.begin() di setup()', 'wire-nobegin');
+          s.tx = a[0] & 0x7f;
+        },
+      },
+      write: { ret: 'int', ct: 'uint', argc: [1, 2], fn: (s) => (s.tx >= 0 ? 1 : 0) },
+      endTransmission: {
+        ret: 'int', ct: 'byte', argc: [0, 1],
+        fn: (s, _a, it) => {
+          // alamat + ACK ±100 µs pada 100 kHz
+          it.clock += 100;
+          const addr = s.tx;
+          s.tx = -1;
+          if (addr < 0) return 4;
+          return i2cAck(addr) ? 0 : 2;
+        },
+      },
+      requestFrom: {
+        ret: 'int', argc: [2, 3],
+        fn: (s, a, it) => {
+          it.clock += 100 + (a[1] | 0) * 90;
+          s.rx = i2cAck(a[0] | 0) ? new Array(Math.max(0, a[1] | 0)).fill(0) : [];
+          return s.rx.length;
+        },
+      },
+      available: { ret: 'int', argc: [0, 0], fn: (s) => s.rx.length },
+      read: { ret: 'int', argc: [0, 0], fn: (s) => (s.rx.length ? s.rx.shift() : -1) },
     },
+  };
+  /** cocokkan alamat di sketsa dengan modul yang tersambung; false = tidak ada yang menjawab */
+  const i2cCheck = (type: string, addr: number, what: string): boolean => {
+    const devs = (rt.io.i2cDevices?.() ?? []).filter((d) => d.type === type);
+    if (!devs.length || devs.some((d) => d.addr === (addr & 0x7f))) return true;
+    rt.warn(
+      `${what} tidak menjawab di alamat ${hex2(addr)} — modul di meja memakai alamat ${devs.map((d) => hex2(d.addr)).join(', ')}. ` +
+        'Jalankan pemindai I²C (Wire.beginTransmission/endTransmission) untuk mencari alamat yang benar.',
+      `i2c-addr:${type}:${addr}`,
+    );
+    return false;
   };
 
   // ── Adafruit_SSD1306 (OLED 128x64 I2C) ──
@@ -1577,12 +1904,13 @@ export function makeHost(rt: Runtime): Host {
     methods: {
       begin: {
         ret: 'bool', argc: [0, 4],
-        fn: () => {
+        fn: (_s, a) => {
           const [sda, scl] = b.i2cPins;
-          b.oled.on = true;
           b.touched[sda] = 1;
           b.touched[scl] = 1;
-          return 1;
+          const ok = i2cCheck('oled', a.length > 1 ? a[1] | 0 : 0x3c, 'OLED SSD1306');
+          b.oled.on = ok;
+          return ok ? 1 : 0;
         },
       },
       clearDisplay: { ret: 'void', argc: [0, 0], fn: (s) => { s.buf.fill(0); } },
@@ -1881,28 +2209,24 @@ export function makeHost(rt: Runtime): Host {
   const requireEsp32 = (it: Interp) => {
     if (b.kind !== 'esp32') throw it.rte('WiFi hanya tersedia pada papan ESP32 DevKit V1');
   };
-  const syncWifi = (clock: number) => {
-    if (b.wifi.connectAt >= 0 && clock >= b.wifi.connectAt) {
-      b.wifi.status = WL_CONNECTED;
-      b.wifi.ip = '192.168.1.42';
-      b.wifi.rssi = -54;
-      b.wifi.connectAt = -1;
-    }
-  };
+  const syncWifi = (clock: number) => rt.wifiTick(clock);
   const WiFiClass: ClassDef = {
     header: '',
     make: () => ({}),
     methods: {
-      mode: { ret: 'void', argc: [1, 1], fn: (_s, _a, it) => { requireEsp32(it); } },
+      mode: { ret: 'bool', argc: [1, 1], fn: (_s, a, it) => { requireEsp32(it); rt.wifiX.mode = a[0] | 0; return 1; } },
       begin: {
         ret: 'int', argc: [1, 2],
         fn: (_s, a, it) => {
           requireEsp32(it);
-          b.wifi.ssid = String(a[0] ?? '');
+          if (a.length) b.wifi.ssid = String(a[0] ?? '');
+          if (!b.wifi.ssid) rt.warn('WiFi.begin() tanpa nama jaringan (SSID)', 'wifi-nossid');
           b.wifi.status = WL_IDLE_STATUS;
           b.wifi.ip = '0.0.0.0';
           b.wifi.rssi = 0;
-          b.wifi.connectAt = it.clock + 1_200_000;
+          rt.wifiX.manualOff = false;
+          b.wifi.connectAt = it.clock + rt.wifiConnectUs();
+          rt.wifiTick(it.clock);
           return WL_IDLE_STATUS;
         },
       },
@@ -1922,15 +2246,58 @@ export function makeHost(rt: Runtime): Host {
           return b.wifi.ip;
         },
       },
-      SSID: { ret: 'str', argc: [0, 0], fn: (_s, _a, it) => { requireEsp32(it); return b.wifi.ssid; } },
-      RSSI: {
-        ret: 'int', argc: [0, 0],
-        fn: (_s, _a, it) => {
+      SSID: {
+        ret: 'str', argc: [0, 1],
+        fn: (s, a, it) => {
           requireEsp32(it);
-          syncWifi(it.clock);
-          return b.wifi.rssi;
+          if (!a.length) return b.wifi.ssid;
+          return (s.scan as { ssid: string }[] | undefined)?.[a[0] | 0]?.ssid ?? '';
         },
       },
+      RSSI: {
+        ret: 'int', argc: [0, 1],
+        fn: (s, a, it) => {
+          requireEsp32(it);
+          syncWifi(it.clock);
+          if (!a.length) return b.wifi.rssi;
+          return (s.scan as { rssi: number }[] | undefined)?.[a[0] | 0]?.rssi ?? 0;
+        },
+      },
+      encryptionType: {
+        ret: 'int', argc: [1, 1],
+        fn: (s, a) => (s.scan as { enc: number }[] | undefined)?.[a[0] | 0]?.enc ?? 0,
+      },
+      scanNetworks: {
+        ret: 'int', argc: [0, 2], bl: true,
+        fn: (s, _a, it) => {
+          requireEsp32(it);
+          it.clock += 2_200_000; // pindai 13 kanal ±2 detik
+          const env = rt.wifiEnv();
+          const home = env === 'mati' ? [] : [{ ssid: b.wifi.ssid || 'Rumah-WiFi', rssi: env === 'lemah' ? -82 : -52, enc: 3 }];
+          s.scan = [...home, ...NEARBY_WIFI].sort((p, q) => q.rssi - p.rssi);
+          return s.scan.length;
+        },
+      },
+      scanDelete: { ret: 'void', argc: [0, 0], fn: (s) => { s.scan = []; } },
+      reconnect: {
+        ret: 'bool', argc: [0, 0],
+        fn: (_s, _a, it) => {
+          requireEsp32(it);
+          if (!b.wifi.ssid) return 0;
+          rt.wifiX.manualOff = false;
+          if (b.wifi.status !== WL_CONNECTED && b.wifi.connectAt < 0) {
+            b.wifi.status = WL_IDLE_STATUS;
+            b.wifi.connectAt = it.clock + rt.wifiConnectUs();
+            rt.wifiTick(it.clock);
+          }
+          return 1;
+        },
+      },
+      setAutoReconnect: { ret: 'bool', argc: [1, 1], fn: (_s, a) => { rt.wifiX.autoReconnect = !!a[0]; return 1; } },
+      getAutoReconnect: { ret: 'bool', argc: [0, 0], fn: () => (rt.wifiX.autoReconnect ? 1 : 0) },
+      isConnected: { ret: 'bool', argc: [0, 0], fn: (_s, _a, it) => { syncWifi(it.clock); return b.wifi.status === WL_CONNECTED ? 1 : 0; } },
+      setHostname: { ret: 'bool', argc: [1, 1], fn: () => 1 },
+      gatewayIP: { ret: 'str', argc: [0, 0], fn: (_s, _a, it) => { syncWifi(it.clock); return b.wifi.status === WL_CONNECTED ? '192.168.1.1' : '0.0.0.0'; } },
       macAddress: { ret: 'str', argc: [0, 0], fn: (_s, _a, it) => { requireEsp32(it); return '24:6F:28:AB:CD:EF'; } },
       disconnect: {
         ret: 'bool', argc: [0, 2],
@@ -1940,20 +2307,25 @@ export function makeHost(rt: Runtime): Host {
           b.wifi.ip = '0.0.0.0';
           b.wifi.rssi = 0;
           b.wifi.connectAt = -1;
+          rt.wifiX.manualOff = true;
           if (rt.net.mqtt.connected) rt.net.mqttDisconnect();
           return 1;
         },
       },
     },
   };
+  /** sinyal lemah: ±1 dari 5 permintaan HTTP habis waktu (acak tetap per seed) */
+  const weakFail = () => rt.wifiEnv() === 'lemah' && rt.rnd() < 0.2;
   const HTTPClient: ClassDef = {
     header: 'HTTPClient.h',
     make: (_a, it) => {
       if (b.kind !== 'esp32') throw it.rte('HTTPClient hanya tersedia pada papan ESP32 DevKit V1');
-      return { url: '', headers: {} as Record<string, string>, resp: '{"status":"ok"}' };
+      return { url: '', headers: {} as Record<string, string>, resp: '{"status":"ok"}', timeout: 5000 };
     },
     methods: {
       begin: { ret: 'bool', argc: [1, 1], fn: (s, a) => { s.url = String(a[0] ?? ''); return 1; } },
+      setTimeout: { ret: 'void', argc: [1, 1], fn: (s, a) => { s.timeout = Math.max(1, a[0] | 0); } },
+      setConnectTimeout: { ret: 'void', argc: [1, 1], fn: () => undefined },
       addHeader: { ret: 'void', argc: [2, 2], fn: (s, a) => { s.headers[String(a[0] ?? '')] = String(a[1] ?? ''); } },
       POST: {
         ret: 'int', bl: true, argc: [1, 1],
@@ -1961,6 +2333,7 @@ export function makeHost(rt: Runtime): Host {
           syncWifi(it.clock);
           it.clock += 120_000;
           if (b.wifi.status !== WL_CONNECTED) return -1;
+          if (weakFail()) { it.clock += s.timeout * 1000; s.resp = ''; return -11; }
           b.wifi.txCount++;
           b.wifi.lastUrl = s.url;
           b.wifi.lastPayload = String(a[0] ?? '');
@@ -1974,6 +2347,7 @@ export function makeHost(rt: Runtime): Host {
           syncWifi(it.clock);
           it.clock += 100_000;
           if (b.wifi.status !== WL_CONNECTED) return -1;
+          if (weakFail()) { it.clock += s.timeout * 1000; s.resp = ''; return -11; }
           b.wifi.txCount++;
           b.wifi.lastUrl = s.url;
           const reply = rt.io.serverReply?.();
@@ -2501,11 +2875,31 @@ export function makeHost(rt: Runtime): Host {
   };
 
   const esp = b.kind === 'esp32'
-    ? esp32Extras(rt, { pin, guardOutput, syncWifi, text: argText, outText })
+    ? esp32Extras(rt, { pin, guardOutput, syncWifi, text: argText, outText, fmt: fmtPrint })
     : null;
   if (esp) {
     for (const [k, v] of Object.entries(esp.fns)) fns[k] = v;
     Object.assign(consts, esp.consts);
+  }
+  /** callback ESP-NOW berjalan di "tugas WiFi": dipanggil di titik jeda seperti ISR */
+  function* espNowCallbacks(it: Interp): Generator<void, void, void> {
+    const { nowRecv, nowSend } = rt.asyncCbs;
+    const sends = rt.radio.takeSendResults();
+    const msgs = rt.radio.takeNowInbox();
+    if (!sends.length && !msgs.length) return;
+    rt.inIsr = true;
+    const savedLine = it.line;
+    try {
+      if (nowSend) for (const r of sends) { it.clock += 50; yield* it.invoke(nowSend, [r.mac, r.ok ? 0 : 1]); }
+      if (nowRecv) for (const m of msgs) {
+        it.clock += 80;
+        const len = m.data.length;
+        yield* it.invoke(nowRecv, [m.mac, [...m.data, 0], len]);
+      }
+    } finally {
+      rt.inIsr = false;
+      it.line = savedLine;
+    }
   }
 
   return {
@@ -2538,11 +2932,37 @@ export function makeHost(rt: Runtime): Host {
     objects: {
       Serial: { cls: 'Serial', inst: { serial: true } },
       WiFi: { cls: 'WiFiClass', inst: { wifi: true } },
-      Wire: { cls: 'TwoWire', inst: { wire: true } },
+      Wire: { cls: 'TwoWire', inst: { wire: true, tx: -1, begun: false, rx: [] as number[] } },
       SPI: { cls: 'SPIClass', inst: spiObj },
       ...(esp ? { ESP: { cls: 'EspClass', inst: {} } } : {}),
     },
     deepSleep: esp?.deepSleep,
+    *irq(it: Interp) {
+      if (rt.inIsr) return;
+      if (rt.asyncCbs.nowRecv || rt.asyncCbs.nowSend) yield* espNowCallbacks(it);
+      if (!rt.irqs.size) return;
+      const due: FuncInfo[] = [];
+      for (const [p, q] of rt.irqs) {
+        const v = irqLevel(p);
+        const was = q.last;
+        q.last = v;
+        const fire = q.mode === 0 ? v === 0 : q.mode === 1 ? v !== was : q.mode === 2 ? was === 1 && v === 0 : was === 0 && v === 1;
+        if (fire && rt.irqEnabled) due.push(q.fn);
+      }
+      if (!due.length) return;
+      rt.inIsr = true;
+      const savedLine = it.line;
+      try {
+        for (const fn of due) {
+          rt.isrCount++;
+          it.clock += 3; // latensi masuk ISR ±3 µs
+          yield* it.invoke(fn, []);
+        }
+      } finally {
+        rt.inIsr = false;
+        it.line = savedLine;
+      }
+    },
     warn: (msg, key) => rt.warn(msg, key),
     kind: b.kind,
     idHints,

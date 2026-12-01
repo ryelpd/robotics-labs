@@ -5,7 +5,7 @@ export type PartType =
   | 'uno' | 'esp32' | 'breadboard' | 'led' | 'rgb' | 'buzzer' | 'lcd' | 'seg7'
   | 'oled' | 'neopixel' | 'button' | 'pot' | 'keypad' | 'joystick' | 'ultrasonic' | 'ldr' | 'dht' | 'pir' | 'ir' | 'soil'
   | 'servo' | 'motor' | 'l298n' | 'relay' | 'pump' | 'battery'
-  | 'mq2' | 'rain' | 'rfid' | 'hx711' | 'stepper' | 'touchpad';
+  | 'mq2' | 'rain' | 'rfid' | 'hx711' | 'stepper' | 'touchpad' | 'sr595';
 
 export const isMcu = (t: PartType) => t === 'uno' || t === 'esp32';
 
@@ -433,7 +433,7 @@ export const CATALOG: Record<PartType, PartDef> = {
       { id: 'SDA', label: 'SDA', desc: 'Data I²C — sambung ke pin A4 / SDA', x: -37.2, y: 5.3, z: 1.27, dir: UP, kind: 'header', role: 'signal' },
       { id: 'SCL', label: 'SCL', desc: 'Clock I²C — sambung ke pin A5 / SCL', x: -37.2, y: 5.3, z: 3.81, dir: UP, kind: 'header', role: 'signal' },
     ],
-    props: {},
+    props: { addr: 0x27 },
   },
   seg7: {
     type: 'seg7', name: '7-Segment 4-Digit', short: '7-Segment', code: 'OUT-05', category: 'keluaran',
@@ -457,7 +457,7 @@ export const CATALOG: Record<PartType, PartDef> = {
       { id: 'SCL', label: 'SCL', desc: 'Clock I²C — sambung ke SCL (A5 / D22)', x: 1.27, y: 3.4, z: -15.5, dir: UP, kind: 'header', role: 'signal' },
       { id: 'SDA', label: 'SDA', desc: 'Data I²C — sambung ke SDA (A4 / D21)', x: 3.81, y: 3.4, z: -15.5, dir: UP, kind: 'header', role: 'signal' },
     ],
-    props: {},
+    props: { addr: 0x3c },
   },
   neopixel: {
     type: 'neopixel', name: 'Cincin NeoPixel 12-LED', short: 'NeoPixel', code: 'OUT-07', category: 'keluaran',
@@ -559,6 +559,22 @@ export const CATALOG: Record<PartType, PartDef> = {
     ],
     props: {},
   },
+  sr595: {
+    type: 'sr595', name: 'Modul 74HC595 + 8 LED', short: '74HC595', code: 'OUT-08', category: 'keluaran',
+    desc: 'Register geser 8-bit: 3 pin papan mengendalikan 8 LED. Data digeser masuk tiap tepi naik SHCP, lalu tampil saat STCP naik. Q7S menyambung ke DS modul berikutnya.',
+    size: [44, 24], height: 9,
+    pins: headerPins(-19.5, [
+      ['VCC', 'VCC', 'Daya 5 V (atau 3,3 V di ESP32)', 'power'],
+      ['GND', 'GND', 'Ground', 'gnd'],
+      ['DS', 'DS', 'Data serial (SER) — dari papan atau Q7S modul sebelumnya', 'signal'],
+      ['SHCP', 'SHCP', 'Clock geser (SRCLK): tiap tepi naik menggeser 1 bit', 'signal'],
+      ['STCP', 'STCP', 'Clock latch (RCLK): tepi naik menampilkan isi register ke LED', 'signal'],
+      ['OE', 'OE', 'Output Enable aktif LOW — boleh kosong (di modul ditarik ke GND); PWM untuk meredupkan', 'signal'],
+      ['MR', 'MR', 'Master Reset aktif LOW — boleh kosong (di modul ditarik ke VCC)', 'signal'],
+      ['Q7S', "Q7'", 'Keluaran berantai — sambungkan ke DS modul 74HC595 berikutnya', 'signal'],
+    ]),
+    props: {},
+  },
   touchpad: {
     type: 'touchpad', name: 'Pelat sentuh logam (touch pad)', short: 'Pad Sentuh', code: 'IN-06', category: 'masukan',
     desc: 'Pelat tembaga untuk pin sentuh kapasitif ESP32. Jari mengubah kapasitansi sehingga touchRead() turun.',
@@ -646,7 +662,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
 };
 
 export const PALETTE: { cat: Category; types: PartType[] }[] = [
-  { cat: 'keluaran', types: ['led', 'rgb', 'buzzer', 'lcd', 'seg7', 'oled', 'neopixel'] },
+  { cat: 'keluaran', types: ['led', 'rgb', 'buzzer', 'lcd', 'seg7', 'oled', 'neopixel', 'sr595'] },
   { cat: 'masukan', types: ['button', 'pot', 'keypad', 'joystick', 'rfid', 'touchpad'] },
   { cat: 'sensor', types: ['ultrasonic', 'ldr', 'dht', 'pir', 'ir', 'soil', 'mq2', 'rain', 'hx711'] },
   { cat: 'aktuator', types: ['servo', 'motor', 'l298n', 'relay', 'pump', 'stepper'] },

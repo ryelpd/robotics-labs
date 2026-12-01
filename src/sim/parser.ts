@@ -22,12 +22,14 @@ export interface ProgramAst {
   includes: string[];
 }
 
-const QUALS = new Set(['const', 'static', 'volatile', 'extern', 'register', 'inline', 'constexpr', 'PROGMEM', 'RTC_DATA_ATTR', 'RTC_NOINIT_ATTR']);
+const QUALS = new Set(['const', 'static', 'volatile', 'extern', 'register', 'inline', 'constexpr', 'PROGMEM', 'RTC_DATA_ATTR', 'RTC_NOINIT_ATTR', 'IRAM_ATTR', 'ICACHE_RAM_ATTR']);
 const TYPE_WORDS = new Set([
   'void', 'bool', 'boolean', 'char', 'byte', 'int', 'short', 'long', 'float', 'double', 'word',
   'unsigned', 'signed', 'uint8_t', 'int8_t', 'uint16_t', 'int16_t', 'uint32_t', 'int32_t', 'size_t', 'String',
   // ESP32: 64-bit disimpan 32-bit di simulator; tipe enum IDF diperlakukan sebagai int
   'uint64_t', 'int64_t', 'time_t', 'esp_sleep_wakeup_cause_t', 'touch_pad_t', 'gpio_num_t',
+  'esp_now_send_status_t', 'esp_err_t', 'BaseType_t', 'UBaseType_t', 'TickType_t',
+  'TaskHandle_t', 'SemaphoreHandle_t', 'QueueHandle_t',
 ]);
 const RESERVED = new Set([
   'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'default', 'break', 'continue', 'return',
@@ -68,6 +70,8 @@ class Parser {
   enumTypes = new Set<string>();
   /** sedang membaca daftar parameter: pointer angka (byte* payload) boleh, diperlakukan sebagai larik */
   inParams = false;
+  /** sedang membaca tipe cast: (uint8_t *) data → cast pointer tanpa efek */
+  inCast = false;
 
   constructor(
     private toks: Tok[],
@@ -158,7 +162,12 @@ class Parser {
     while (this.isOp('*')) { this.i++; ptr++; while (this.isId('const')) this.i++; }
     if (ptr) {
       if (base === 'char' && ptr === 1) base = 'String';
-      else if (this.inParams && ptr === 1 && base !== 'obj' && base !== 'void' && base !== 'String') {
+      else if (this.inCast && ptr === 1) {
+        return { base, cls, isConst, isStatic, ptr: 1, rtc };
+      } else if (this.inParams && ptr === 1 && base === 'void') {
+        // void *parameter (tugas FreeRTOS): diperlakukan sebagai angka
+        return { base: 'long', cls, isConst, isStatic, rtc };
+      } else if (this.inParams && ptr === 1 && base !== 'obj' && base !== 'void' && base !== 'String') {
         return { base, cls, isConst, isStatic, ptr: 1, rtc };
       } else this.fail('Pointer (*) belum didukung di simulator ini', line);
     }
@@ -536,7 +545,13 @@ class Parser {
       if (t.v === '(' && this.isTypeStart(this.peek())) {
         const save = this.i;
         this.i++;
-        const type = this.parseType();
+        this.inCast = true;
+        let type: TypeSpec;
+        try {
+          type = this.parseType();
+        } finally {
+          this.inCast = false;
+        }
         if (this.eat(')')) {
           const e = this.parseUnary();
           return { k: 'cast', type, e, line };

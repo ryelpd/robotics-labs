@@ -472,3 +472,43 @@ export function TouchpadModule({ part }: { part: PartInst }) {
     </group>
   );
 }
+
+// ───────── 74HC595 + 8 LED ─────────
+export function Sr595Module({ part }: { part: PartInst }) {
+  const def = CATALOG.sr595;
+  const pcb = usePcb('sr595', 44, 24, '#1d4ed8', '#163a9c', [
+    ...pinLabels('sr595', 2.3, 0.8),
+    { t: '74HC595', x: 4, z: -9.6, s: 0.9, align: 'center', a: 0.85 },
+    ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ t: `Q${i}`, x: -9 + i * 3.6, z: 10.2, s: 0.62, align: 'center' as const, a: 0.8 })),
+  ], headerOutline('sr595'));
+  const leds = useMats(() =>
+    Object.fromEntries(
+      [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [
+        `l${i}`,
+        new THREE.MeshStandardMaterial({ color: '#4a0b0b', emissive: '#ff2a1a', emissiveIntensity: 0, roughness: 0.3, transparent: true, opacity: 0.92 }),
+      ]),
+    ) as Record<string, THREE.MeshStandardMaterial>,
+  );
+  useFrame(() => {
+    const o = live.parts[part.id];
+    const q = Number(o?.q ?? 0);
+    const br = Number(o?.b ?? 0);
+    for (let i = 0; i < 8; i++) leds[`l${i}`].emissiveIntensity = (q >> i) & 1 ? 0.4 + 2.6 * br : 0;
+  });
+  return (
+    <group>
+      <Box s={[44, MOD.thick, 24]} p={[0, PCB_Y, 0]} m={pcb} />
+      <MaleHeader pins={def.pins} />
+      {/* IC DIP-16 */}
+      <Box s={[19.5, 3.4, 6.6]} p={[4, TOP + 1.7, -3]} m={MAT.chip} />
+      <Cyl r={0.7} h={0.2} p={[-4.6, TOP + 3.45, -5.2]} m={MAT.plastic} seg={12} cast={false} />
+      {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+        <group key={i}>
+          <Box s={[0.6, 1.4, 1.2]} p={[-4.9 + i * 2.54, TOP + 0.7, -7]} m={MAT.silver} cast={false} />
+          <Box s={[0.6, 1.4, 1.2]} p={[-4.9 + i * 2.54, TOP + 0.7, 1]} m={MAT.silver} cast={false} />
+          <Box s={[2.2, 1.2, 1.4]} p={[-9 + i * 3.6, TOP + 0.6, 7.2]} m={leds[`l${i}`]} cast={false} />
+        </group>
+      ))}
+    </group>
+  );
+}

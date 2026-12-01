@@ -2,6 +2,7 @@
 import { CATALOG, findPin, pinKey, pinsByLabel, type PartType } from '../lab/catalog';
 import { MISSIONS, type Mission, type MissionPart } from '../lab/missions';
 import { normalizeMission } from '../lab/validate';
+import { PowerMeter, estimatePower } from '../sim/power';
 import { appendTail, pushCapped } from './buffer';
 import {
   INPUT_PULLUP,
@@ -52,6 +53,8 @@ export interface SimSnapshot {
   };
   parts: Record<string, Record<string, any>>;
   robot: { x: number; y: number; th: number; dist: number; odo: number; hit: boolean; arena: boolean } | null;
+  /** perkiraan arus: saat ini, rata-rata sejak menyala, puncak (mA), dan muatan terpakai (mAh) */
+  power: { ma: number; avgMa: number; peakMa: number; mAh: number };
   stepsDone: boolean[];
   serial: string;
   warnings: string[];
@@ -135,6 +138,8 @@ export class SimulationSession {
   private gen: Generator<void, void, void> | null = null;
   private target = 0;
   private lastWifiTx = 0;
+  /** pencatat daya (perkiraan arus papan + modul) */
+  readonly power = new PowerMeter();
 
   constructor(config: SimConfig = {}) {
     this.config = config;
@@ -355,6 +360,7 @@ export class SimulationSession {
     this.serialBuf = '';
     this.warnings = [...warnings];
     this.lastWifiTx = 0;
+    this.power.reset();
     this.circuit.powered = true;
     this.running = true;
     this.robot.reset();
@@ -390,7 +396,9 @@ export class SimulationSession {
         }
       }
       if (this.running) {
+        this.rt.wifiTick(this.target);
         this.rt.board.frame(t0, this.target);
+        this.rt.wifiTick(this.target);
       }
     }
 
@@ -399,6 +407,10 @@ export class SimulationSession {
     if (this.rt.events.length > 64) this.rt.events.splice(0, this.rt.events.length - 64);
 
     const b = this.rt.board;
+    const tx = this.running && b.wifi.txCount !== this.lastWifiTx;
+    if (this.running) {
+      this.power.add(step, estimatePower(this.rt, true, [...this.parts.values()], this.outParts, (id) => this.circuit.fromBattery(id), tx));
+    }
     if (this.running && b.wifi.txCount !== this.lastWifiTx) {
       this.lastWifiTx = b.wifi.txCount;
       this.config.onWifiTx?.({
@@ -504,6 +516,7 @@ export class SimulationSession {
       },
       parts,
       robot: this.motors() ? this.robot.snapshot() : null,
+      power: { ma: this.running ? this.power.now.ma : 0, avgMa: this.power.avgMa, peakMa: this.power.peak, mAh: this.power.mAh },
       stepsDone,
       serial: this.serialBuf,
       warnings: [...this.warnings],
