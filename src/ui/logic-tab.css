@@ -1,0 +1,239 @@
+/* Tab Logika — penganalisis logika (semua kelas berawalan .logic-tab / .la-) */
+.logic-tab {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.logic-tab .la-status.is-rec {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink);
+}
+.logic-tab .la-status.is-rec::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--err);
+  box-shadow: 0 0 0 1.5px var(--ink);
+  animation: la-blink 1.2s steps(2, start) infinite;
+}
+@keyframes la-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+.la-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px 0;
+  flex: none;
+}
+.la-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.la-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border: 2px solid var(--ink);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--ink);
+  font: 700 13px/1 var(--mono);
+  box-shadow: 2px 2px 0 var(--ink);
+  transition: transform 0.08s, box-shadow 0.08s, background 0.12s;
+}
+.la-btn:hover:not(:disabled) {
+  background: #fff3c8;
+}
+.la-btn:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+.la-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.la-btn:focus-visible,
+.la-chip:focus-visible,
+.la-wrap canvas:focus-visible {
+  outline: 2.5px solid var(--blue);
+  outline-offset: 2px;
+}
+.la-pause {
+  margin-left: auto;
+  font: 700 11.5px/1 var(--font);
+  gap: 4px;
+}
+.la-pause.on {
+  background: var(--yellow);
+}
+.la-div {
+  min-width: 86px;
+  text-align: center;
+  font: 700 11.5px/1 var(--mono);
+  color: var(--ink);
+}
+
+.la-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 8px 12px 0;
+  flex: none;
+}
+.la-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1.5px solid var(--line-2);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--mute);
+  font: 700 11px/1 var(--mono);
+  text-decoration: line-through;
+}
+.la-chip i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink);
+  background: transparent;
+}
+.la-chip.on {
+  border-color: var(--ink);
+  background: #fff;
+  color: var(--ink);
+  text-decoration: none;
+}
+.la-chip.on i {
+  background: var(--la-c, var(--blue));
+}
+
+.la-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 170px;
+  margin: 8px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  background: var(--paper);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.la-wrap canvas {
+  display: block;
+  width: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+.la-empty {
+  position: absolute;
+  inset: 22px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 18px 22px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  pointer-events: none;
+}
+
+.la-meas {
+  flex: none;
+  max-height: 38%;
+  overflow-y: auto;
+  padding: 0 12px 10px;
+}
+.la-meas table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 600 11px/1.25 var(--mono);
+  color: var(--ink);
+}
+.la-meas th,
+.la-meas td {
+  padding: 5px 4px;
+  text-align: right;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.la-meas thead th {
+  font: 700 10px/1 var(--font);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--mute);
+  border-bottom: 2px solid var(--ink);
+}
+.la-meas th:first-child {
+  text-align: left;
+  white-space: normal;
+}
+.la-meas tbody th {
+  font-weight: 700;
+}
+.la-meas small {
+  display: block;
+  margin-top: 2px;
+  font: 500 9.5px/1.2 var(--font);
+  color: var(--ink-soft);
+}
+.la-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.la-name i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink);
+}
+.la-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.la-keys {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+.la-keys kbd {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 4px;
+  margin: 0 1px;
+  border: 1.5px solid var(--line-2);
+  border-bottom-width: 2.5px;
+  border-radius: 4px;
+  background: #fff;
+  font: 700 9.5px/1.4 var(--mono);
+  text-align: center;
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .logic-tab .la-status.is-rec::before {
+    animation: none;
+  }
+}

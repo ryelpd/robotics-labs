@@ -102,7 +102,7 @@ export interface Wire {
 }
 
 export type Sel = { kind: 'part' | 'wire'; id: string } | null;
-export type Tab = 'steps' | 'code' | 'serial' | 'plotter';
+export type Tab = 'steps' | 'code' | 'serial' | 'plotter' | 'logic';
 export type LogKind = 'out' | 'sys' | 'warn' | 'err';
 
 export interface LogLine {

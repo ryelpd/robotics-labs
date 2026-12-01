@@ -1,15 +1,17 @@
-// Panel kanan: Langkah (panduan misi), Kode (editor), Serial (monitor).
+// Panel kanan: Langkah (panduan misi), Kode (editor), Serial (monitor), Plotter, Logika (penganalisis logika).
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { endLabel } from '../lab/labels';
 import { autoWire, stepPins } from '../lab/steps';
 import { getActiveMission, useLab, type Tab } from '../lab/store';
-import { sim } from '../sim/sim';
+import { live, sim } from '../sim/sim';
 import { IcCheck, IcEye, IcPlay, IcRotate, IcSend, IcTrash, IcWand } from './icons';
 import { ChallengePanel } from './ChallengePanel';
 import { worldForMission } from '../sim/worlds';
 
 // CodeMirror dimuat terpisah (hanya dibutuhkan di meja kerja).
 const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
+// Penganalisis logika dimuat saat tabnya dibuka pertama kali.
+const LogicTab = lazy(() => import('./LogicTab'));
 
 const LEVEL_CLASS: Record<string, string> = { Pemula: 'lv-1', Menengah: 'lv-2', Lanjut: 'lv-3', Bebas: 'lv-0' };
 
@@ -504,6 +506,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'code', label: 'Kode' },
   { id: 'serial', label: 'Serial' },
   { id: 'plotter', label: 'Plotter' },
+  { id: 'logic', label: 'Logika' },
 ];
 
 export function SidePanel() {
@@ -549,6 +552,11 @@ export function SidePanel() {
         </div>
         {tab === 'serial' && <SerialTab />}
         {tab === 'plotter' && <PlotterTab />}
+        {tab === 'logic' && (
+          <Suspense fallback={<div className="editor-loading">Memuat penganalisis logika…</div>}>
+            <LogicTab sim={sim} live={live} />
+          </Suspense>
+        )}
       </div>
     </aside>
   );

@@ -11,6 +11,7 @@ import { WorldRunner, type WorldPart } from './world';
 import { worldById } from './worlds';
 import type { SimSnapshot } from '../core/session';
 import { appendTail } from '../core/buffer';
+import { LogicRecorder } from './logic';
 
 /** Keadaan langsung yang dibaca model 3D tiap frame (di luar React). */
 export const live = {
@@ -78,6 +79,8 @@ export const world = new WorldRunner(() => {
 class Sim {
   rt: Runtime;
   circuit: Circuit;
+  /** perekam penganalisis logika (tab Logika); hanya aktif saat tab terbuka */
+  logic: LogicRecorder;
   running = false;
   private it: Interp | null = null;
   private gen: Generator<void, void, void> | null = null;
@@ -115,6 +118,13 @@ class Sim {
       (id) => { live.pings[id] = performance.now(); },
     );
     this.rt.io = this.circuit;
+    this.logic = new LogicRecorder(this.rt.board, {
+      readInput: (p) => {
+        const net = this.circuit.nets.find((n) => n.uno.includes(p));
+        const v = net ? this.circuit.volt(net, false) : null;
+        return v === null ? 0 : v / this.rt.board.logicV;
+      },
+    });
     loadNvs(this.rt);
     this.savedNvs = this.rt.nvsVersion;
     this.rebuild();
@@ -219,6 +229,7 @@ class Sim {
     audio.resume();
     if (this.running) this.halt();
     this.rt.reset(kind);
+    this.logic.clear();
     const host = makeHost(this.rt);
     let prog;
     try {

@@ -81,6 +81,10 @@ export class Board {
     lastUrl: '',
     lastPayload: '',
   };
+  /** kait perekam tab Logika: tiap perubahan level pin (undefined = tanpa biaya) */
+  onLevel?: (p: number, v: number, t: number) => void;
+  /** kait perekam tab Logika: akhir tiap frame [t0, t1] (menangkap servo/ledc yang diatur di luar Board) */
+  onFrame?: (t0: number, t1: number) => void;
   private riseT = new Float64Array(MAX_PINS).fill(-1);
   private acc = new Float64Array(MAX_PINS);
   private lastT = new Float64Array(MAX_PINS);
@@ -143,6 +147,7 @@ export class Board {
       this.lastT[p] = t;
     }
     this.level[p] = v;
+    this.onLevel?.(p, v, t);
   }
 
   setMode(p: number, m: number, t: number) {
@@ -254,6 +259,7 @@ export class Board {
       this.avg[p] = span > 0 ? Math.min(1, this.acc[p] / span) : this.level[p];
       this.acc[p] = 0;
     }
+    this.onFrame?.(t0, t1);
     if (this.wifi.connectAt >= 0 && t1 >= this.wifi.connectAt) {
       this.wifi.status = WL_CONNECTED;
       this.wifi.ip = '192.168.1.42';
