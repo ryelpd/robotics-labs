@@ -7,6 +7,7 @@ import { OUTPUT } from '../sim/arduino';
 import { robot } from '../sim/robot';
 import { live, sim } from '../sim/sim';
 import { BATTERIES, fmtDuration } from '../sim/power';
+import { BAND_COLORS, BAND_NAMES, RESISTOR_VALUES, fmtOhm, resistorBands } from '../sim/analog';
 import { IcClose, IcRotate, IcTrash, PartIcon } from './icons';
 
 /** baca nilai langsung (di luar React) beberapa kali per detik */
@@ -238,6 +239,24 @@ function I2cAddr({ value, options, onChange, what }: { value: number; options: n
   );
 }
 
+/** angka terukur komponen dasar (Lab Listrik) */
+function DasarReadout({ id, rows }: { id: string; rows: [string, (o: Record<string, any>) => string][] }) {
+  useLive(() => JSON.stringify(rows.map(([, f]) => f(live.parts[id] ?? {}))), 150);
+  const o = live.parts[id] ?? {};
+  return (
+    <div className="wifi-grid dasar-read">
+      {rows.map(([k, f]) => (
+        <span key={k} style={{ display: 'contents' }}><span>{k}</span><b>{f(o)}</b></span>
+      ))}
+    </div>
+  );
+}
+const fmtA = (i: number) => {
+  const a = Math.abs(Number(i) || 0);
+  return a >= 1 ? `${a.toFixed(2)} A` : a >= 0.001 ? `${(a * 1000).toFixed(1)} mA` : `${(a * 1e6).toFixed(0)} µA`;
+};
+const fmtV = (v: number) => `${(Number(v) || 0).toFixed(2)} V`;
+
 const KEYPAD_KEYS = [
   '1', '2', '3', 'A',
   '4', '5', '6', 'B',
@@ -453,6 +472,129 @@ function Controls({ part }: { part: PartInst }) {
           )}
         </>
       );
+    case 'resistor': {
+      const ohm = Number(part.props.ohm) || 220;
+      const bands = resistorBands(ohm);
+      return (
+        <>
+          <label className="ctl">
+            <span className="ctl-top"><span>Nilai hambatan</span><b>{fmtOhm(ohm)}</b></span>
+            <select className="text-input" value={ohm} onChange={(e) => set('ohm', Number(e.target.value))} aria-label="Nilai resistor">
+              {RESISTOR_VALUES.map((r) => <option key={r} value={r}>{fmtOhm(r)}</option>)}
+            </select>
+          </label>
+          <div className="bands" aria-label={`Gelang warna: ${bands.map((b) => BAND_NAMES[b]).join(', ')}, emas`}>
+            {[...bands, -1].map((b, i) => (
+              <span key={i} title={b < 0 ? 'emas (toleransi ±5%)' : BAND_NAMES[b]} style={{ background: b < 0 ? '#c9a23a' : BAND_COLORS[b] }} />
+            ))}
+            <em>{bands.map((b) => BAND_NAMES[b]).join(' · ')} · emas</em>
+          </div>
+          <DasarReadout id={part.id} rows={[['Tegangan', (o) => fmtV(o.v)], ['Arus', (o) => fmtA(o.i)], ['Daya', (o) => `${((o.p ?? 0) * 1000).toFixed(1)} mW${o.hot ? ' 🔥' : ''}`]]} />
+        </>
+      );
+    }
+    case 'ledbare':
+      return (
+        <>
+          <div className="swatches" role="group" aria-label="Warna LED">
+            {Object.entries(LED_COLORS).map(([k, c]) => (
+              <button key={k} className={part.props.color === k ? 'on' : ''} style={{ ['--c' as any]: c.hex }} onClick={() => set('color', k)} title={c.name} aria-label={c.name} />
+            ))}
+          </div>
+          <DasarReadout id={part.id} rows={[['Tegangan maju', (o) => fmtV(o.v)], ['Arus', (o) => fmtA(o.i)], ['Keadaan', (o) => (o.burnt ? 'PUTUS' : o.rev ? 'terbalik (tidak menyala)' : (o.b ?? 0) > 0.05 ? 'menyala' : 'padam')]]} />
+          <button className="btn" onClick={() => sim.circuit.analog.repair(part.id)} title="Pasang LED baru bila yang lama putus">
+            <span>Ganti LED</span>
+          </button>
+          <div className="note">Kaki panjang (<b>A+</b>) ke sisi positif, kaki pendek (<b>K−</b>) ke negatif. Arus aman ±10–20 mA: pakai resistor seri, mis. 220 Ω dari 5 V.</div>
+        </>
+      );
+    case 'lamp':
+      return <DasarReadout id={part.id} rows={[['Tegangan', (o) => fmtV(o.v)], ['Arus', (o) => fmtA(o.i)], ['Daya', (o) => `${((o.p ?? 0) * 1000).toFixed(0)} mW dari 600 mW`]]} />;
+    case 'switch':
+      return (
+        <>
+          <button className={`btn ${part.props.closed ? 'on' : ''}`} aria-pressed={!!part.props.closed} onClick={() => set('closed', !part.props.closed)}>
+            <span>{part.props.closed ? 'ON — tersambung' : 'OFF — terputus'}</span>
+          </button>
+          <DasarReadout id={part.id} rows={[['Arus lewat', (o) => fmtA(o.i)]]} />
+        </>
+      );
+    case 'pushbtn':
+      return (
+        <div className="row">
+          <button className={`btn press ${part.props.pressed ? 'is-down' : ''}`} onPointerDown={() => set('pressed', true)} onPointerUp={() => set('pressed', false)} onPointerLeave={() => part.props.pressed && set('pressed', false)}>
+            <span>Tahan untuk menekan</span>
+          </button>
+        </div>
+      );
+    case 'cellpack': {
+      const v = Number(part.props.v) || 3;
+      return (
+        <>
+          <div className="ctl">
+            <span className="ctl-top"><span>Jenis baterai</span><b>{v} V</b></span>
+            <div className="row" role="radiogroup" aria-label="Jenis baterai">
+              {[1.5, 3, 4.5, 6, 9].map((x) => (
+                <button key={x} type="button" role="radio" aria-checked={v === x} className={`btn ${v === x ? 'on' : ''}`} onClick={() => set('v', x)}>
+                  <span>{x === 9 ? '9 V' : `${x / 1.5}×AA`}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <DasarReadout id={part.id} rows={[['Tegangan jepit', (o) => fmtV(o.v)], ['Arus keluar', (o) => fmtA(o.i)]]} />
+        </>
+      );
+    }
+    case 'capacitor': {
+      const uf = Number(part.props.uf) || 100;
+      return (
+        <>
+          <div className="ctl">
+            <span className="ctl-top"><span>Kapasitas</span><b>{uf} µF</b></span>
+            <div className="row" role="radiogroup" aria-label="Kapasitas kapasitor">
+              {[10, 47, 100, 470, 1000].map((x) => (
+                <button key={x} type="button" role="radio" aria-checked={uf === x} className={`btn ${uf === x ? 'on' : ''}`} onClick={() => set('uf', x)}>
+                  <span>{x}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <DasarReadout id={part.id} rows={[['Tegangan', (o) => fmtV(o.v)], ['Arus', (o) => fmtA(o.i)]]} />
+          <button className="btn" onClick={() => sim.circuit.analog.discharge(part.id)}><span>Kosongkan muatan</span></button>
+        </>
+      );
+    }
+    case 'diode':
+      return <DasarReadout id={part.id} rows={[['Tegangan A→K', (o) => fmtV(o.v)], ['Arus', (o) => fmtA(o.i)]]} />;
+    case 'ldrbare':
+      return (
+        <>
+          <DasarReadout id={part.id} rows={[['Hambatan', (o) => (o.r ? fmtOhm(o.r) : '—')]]} />
+          <div className="note">Atur cahaya ruang dengan penggeser lampu di bilah atas: makin gelap, hambatan makin besar.</div>
+        </>
+      );
+    case 'multimeter': {
+      const mode = String(part.props.mode ?? 'V');
+      return (
+        <>
+          <div className="ctl">
+            <span className="ctl-top"><span>Sakelar putar</span></span>
+            <div className="row" role="radiogroup" aria-label="Mode multimeter">
+              {([['V', 'V ⎓ Tegangan'], ['A', 'mA ⎓ Arus'], ['R', 'Ω Hambatan'], ['beep', '♪ Sambung']] as const).map(([k, lbl]) => (
+                <button key={k} type="button" role="radio" aria-checked={mode === k} className={`btn ${mode === k ? 'on' : ''}`} onClick={() => set('mode', k)}>
+                  <span>{lbl}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <DasarReadout id={part.id} rows={[['Layar', (o) => `${o.text ?? '—'} ${o.unit ?? ''}`], ['Catatan', (o) => (o.fuse ? 'sekring putus' : o.note || '—')]]} />
+          <button className="btn" onClick={() => sim.circuit.analog.repair(part.id)}><span>Ganti sekring</span></button>
+          <div className="note">
+            <b>V</b>: kabel merah ke lubang <b>VΩ</b>, hitam ke <b>COM</b>, pasang <b>paralel</b>. <b>mA</b>: pakai lubang <b>mA</b>, putus rangkaian lalu pasang <b>seri</b>. <b>Ω</b>: hanya saat rangkaian tidak bertegangan.
+          </div>
+        </>
+      );
+    }
     case 'touchpad':
       return (
         <>

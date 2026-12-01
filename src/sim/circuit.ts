@@ -2,6 +2,7 @@
 import { CATALOG, pinKey, type PartDef, type PartType, type PinDef } from '../lab/catalog';
 import { Board, INPUT_PULLUP, MAX_PINS, OUTPUT, pinName, type IO } from './arduino';
 import { TOUCH_PINS } from './esp32x';
+import { AnalogLab } from './analogLab';
 
 const TOUCH_GPIO = new Set(Object.values(TOUCH_PINS));
 
@@ -786,6 +787,10 @@ export class Circuit implements IO {
   netOf = new Map<string, Net>();
   parts: PartLike[] = [];
   powered = false;
+  /** Lab Listrik: komponen dasar dihitung dengan penghitung rangkaian analog */
+  readonly analog = new AnalogLab(this);
+  /** peringatan saat berjalan (LED putus, arus pin berlebih, …); dipasang oleh pemilik rangkaian */
+  alert: (msg: string, key: string) => void = () => {};
   /** sumber tegangan dari panggilan volt() terakhir */
   src: Src = 'none';
   private unoNet: (Net | null)[] = new Array(MAX_PINS).fill(null);
@@ -826,6 +831,7 @@ export class Circuit implements IO {
     for (const k of this.phys.keys()) if (!ids.has(k.slice(0, k.lastIndexOf(':')))) this.phys.delete(k);
     for (const id of this.warmT.keys()) if (!ids.has(id)) this.warmT.delete(id);
     for (const id of this.steppers.keys()) if (!ids.has(id)) this.steppers.delete(id);
+    this.analog.rebuild(parts);
   }
 
   /** hapus keadaan fisika turunan komponen (tinggi air, suhu, gas, massa) → kembali ke nilai props */
@@ -928,6 +934,20 @@ export class Circuit implements IO {
       }
     }
     return out;
+  }
+
+  /** tegangan keluaran sebuah pin modul (null = modul tidak menggerakkan pin itu) */
+  partOutV(partId: string, pinId: string): number | null {
+    const p = this.parts.find((x) => x.id === partId);
+    const beh = p ? BEHAVIOR[p.type as PartType] : undefined;
+    const key = pinKey(partId, pinId);
+    if (!beh?.outV || this.visiting.has(key)) return null;
+    this.visiting.add(key);
+    try {
+      return beh.outV(pinId, this.ctx.get(partId)!, false);
+    } finally {
+      this.visiting.delete(key);
+    }
   }
 
   /** modul diberi daya dari baterai terpisah (bukan dari papan) */
@@ -1121,6 +1141,8 @@ export class Circuit implements IO {
   }
 
   volt(net: Net, avg: boolean): number | null {
+    const av = this.analog.volt(net, avg);
+    if (av !== undefined) { this.src = 'comp'; return av; }
     if (!this.powered) { this.src = 'none'; return null; }
     if (net.gnd) { this.src = 'rail'; return 0; }
     if (net.v5) { this.src = 'rail'; return 5; }
@@ -1232,6 +1254,7 @@ export class Circuit implements IO {
   update(dt: number, out: Record<string, Record<string, any>>) {
     this.noiseT += dt;
     if (!this.powered && this.sr.size) this.sr.clear();
+    this.analog.step(dt, out);
     for (const p of this.parts) {
       const o = (out[p.id] ??= {});
       const beh = BEHAVIOR[p.type];

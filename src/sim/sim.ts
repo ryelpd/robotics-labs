@@ -133,6 +133,7 @@ class Sim {
       },
     });
     world.physReset = (id) => this.circuit.physReset(id);
+    this.circuit.alert = (msg, key) => this.rt.warn(msg, 'lab:' + key);
     loadNvs(this.rt);
     this.savedNvs = this.rt.nvsVersion;
     this.debug.subscribe(() => {
@@ -468,7 +469,10 @@ class Sim {
       live.esp32.tx = now < this.wifiTxUntil ? 1 : 0;
       live.esp32.sleep = this.rt.sleep.active ? 1 : 0;
       const parts = s.order.map((id) => s.parts[id]).filter(Boolean) as { id: string; type: string; props: Record<string, any> }[];
-      if (!frozen) this.power.add(simDt, estimatePower(this.rt, true, parts as any, live.parts, (id) => this.circuit.fromBattery(id), now < this.wifiTxUntil));
+      if (!frozen) {
+        const pw = estimatePower(this.rt, true, parts as any, live.parts, (id) => this.circuit.fromBattery(id), now < this.wifiTxUntil);
+        this.power.add(simDt, { ...pw, ma: pw.ma + this.circuit.analog.supplyMa });
+      }
       if (this.rt.events.length) {
         this.flush();
         for (const e of this.rt.events.splice(0)) s.pushLog('sys', e.msg);

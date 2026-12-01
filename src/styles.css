@@ -1220,6 +1220,32 @@ input[type='range']::-moz-range-thumb {
   background: var(--blue);
 }
 
+/* komponen dasar (Lab Listrik) */
+.bands {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-size: 10.5px;
+  color: var(--ink-soft);
+}
+.bands span {
+  width: 12px;
+  height: 18px;
+  border-radius: 3px;
+  border: 1.5px solid var(--ink);
+}
+.bands em {
+  font-style: normal;
+  margin-left: 4px;
+}
+.dasar-read {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--paper-2);
+  border: 1.5px solid var(--ink);
+}
+
 /* pencatat daya di inspektor papan */
 .powmon {
   display: flex;

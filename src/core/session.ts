@@ -181,6 +181,7 @@ export class SimulationSession {
     );
     this.rt.io = this.circuit;
     this.world.physReset = (id) => this.circuit.physReset(id);
+    this.circuit.alert = (msg, key) => this.rt.warn(msg, 'lab:' + key);
     this.initTail(config);
   }
 
@@ -437,7 +438,8 @@ export class SimulationSession {
     const b = this.rt.board;
     const tx = this.running && b.wifi.txCount !== this.lastWifiTx;
     if (this.running) {
-      this.power.add(step, estimatePower(this.rt, true, [...this.parts.values()], this.outParts, (id) => this.circuit.fromBattery(id), tx));
+      const pw = estimatePower(this.rt, true, [...this.parts.values()], this.outParts, (id) => this.circuit.fromBattery(id), tx);
+      this.power.add(step, { ...pw, ma: pw.ma + this.circuit.analog.supplyMa });
     }
     if (this.running && b.wifi.txCount !== this.lastWifiTx) {
       this.lastWifiTx = b.wifi.txCount;

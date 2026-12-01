@@ -5,7 +5,12 @@ export type PartType =
   | 'uno' | 'esp32' | 'breadboard' | 'led' | 'rgb' | 'buzzer' | 'lcd' | 'seg7'
   | 'oled' | 'neopixel' | 'button' | 'pot' | 'keypad' | 'joystick' | 'ultrasonic' | 'ldr' | 'dht' | 'pir' | 'ir' | 'soil'
   | 'servo' | 'motor' | 'l298n' | 'relay' | 'pump' | 'battery'
-  | 'mq2' | 'rain' | 'rfid' | 'hx711' | 'stepper' | 'touchpad' | 'sr595';
+  | 'mq2' | 'rain' | 'rfid' | 'hx711' | 'stepper' | 'touchpad' | 'sr595'
+  // komponen dasar (Lab Listrik): dihitung penghitung rangkaian analog
+  | 'resistor' | 'ledbare' | 'lamp' | 'switch' | 'pushbtn' | 'cellpack' | 'capacitor' | 'diode' | 'ldrbare' | 'multimeter';
+
+/** komponen dasar yang dihitung oleh penghitung rangkaian analog (src/sim/analog.ts) */
+export const DISCRETE = new Set<PartType>(['resistor', 'ledbare', 'lamp', 'switch', 'pushbtn', 'cellpack', 'capacitor', 'diode', 'ldrbare', 'multimeter']);
 
 export const isMcu = (t: PartType) => t === 'uno' || t === 'esp32';
 
@@ -27,7 +32,7 @@ export interface PinDef {
   rail?: Rail;
 }
 
-export type Category = 'keluaran' | 'masukan' | 'sensor' | 'aktuator' | 'daya' | 'papan';
+export type Category = 'dasar' | 'keluaran' | 'masukan' | 'sensor' | 'aktuator' | 'daya' | 'papan';
 
 export interface PartDef {
   type: PartType;
@@ -245,6 +250,17 @@ function headerPins(
     x, y: MOD.seat, z: (i - (n - 1) / 2) * 2.54,
     dir: UP, kind: 'header' as const,
   }));
+}
+
+/** dua kaki tegak di ujung kiri-kanan balok dudukan komponen dasar */
+function twoPins(
+  idA: string, lblA: string, idB: string, lblB: string, span: number,
+  roleA: PinDef['role'], roleB: PinDef['role'], descA: string, descB = descA,
+): PinDef[] {
+  return [
+    { id: idA, label: lblA, desc: descA, x: -span, y: MOD.seat, z: 0, dir: UP, kind: 'header', role: roleA },
+    { id: idB, label: lblB, desc: descB, x: span, y: MOD.seat, z: 0, dir: UP, kind: 'header', role: roleB },
+  ];
 }
 
 export const L298 = { pcbY: 3, top: 4.6, size: 43 };
@@ -575,6 +591,81 @@ export const CATALOG: Record<PartType, PartDef> = {
     ]),
     props: {},
   },
+  // ───────── komponen dasar (di atas balok dudukan dengan 2 kaki tegak, seperti kit praktikum) ─────────
+  resistor: {
+    type: 'resistor', name: 'Resistor (hambatan)', short: 'Resistor', code: 'DSR-01', category: 'dasar',
+    desc: 'Menghambat arus listrik. Nilainya dibaca dari gelang warna. Tidak berkutub — boleh dipasang bolak-balik.',
+    size: [34, 12], height: 9,
+    pins: twoPins('A', 'Kaki 1', 'B', 'Kaki 2', 15.24, 'signal', 'signal', 'Ujung resistor — tidak berkutub'),
+    props: { ohm: 220 },
+  },
+  ledbare: {
+    type: 'ledbare', name: 'LED 5 mm (tanpa modul)', short: 'LED', code: 'DSR-02', category: 'dasar',
+    desc: 'Dioda pemancar cahaya. Berkutub: arus hanya mengalir dari anoda (+, kaki panjang) ke katoda (−). Wajib memakai resistor seri, atau LED putus.',
+    size: [20, 12], height: 14,
+    pins: twoPins('A', 'A+', 'K', 'K−', 5.08, 'signal', 'gnd', 'Anoda (+, kaki panjang)', 'Katoda (−, kaki pendek, sisi rata)'),
+    props: { color: 'red' },
+  },
+  lamp: {
+    type: 'lamp', name: 'Lampu pijar 6 V (0,6 W)', short: 'Lampu', code: 'DSR-03', category: 'dasar',
+    desc: 'Bola lampu kecil berfilamen. Makin besar arusnya makin terang. Tidak berkutub.',
+    size: [30, 22], height: 26,
+    pins: twoPins('A', 'Kaki 1', 'B', 'Kaki 2', 12.7, 'signal', 'signal', 'Terminal lampu'),
+    props: {},
+  },
+  switch: {
+    type: 'switch', name: 'Saklar geser', short: 'Saklar', code: 'DSR-04', category: 'dasar',
+    desc: 'Memutus atau menyambung rangkaian. Klik untuk menggeser ON/OFF.',
+    size: [26, 14], height: 11,
+    pins: twoPins('A', 'Kaki 1', 'B', 'Kaki 2', 10.16, 'signal', 'signal', 'Terminal saklar'),
+    props: { closed: false },
+  },
+  pushbtn: {
+    type: 'pushbtn', name: 'Tombol taktil (2 kaki)', short: 'Tombol', code: 'DSR-05', category: 'dasar',
+    desc: 'Tersambung hanya selama ditekan. Butuh resistor pull-down/pull-up agar pin tidak mengambang.',
+    size: [22, 14], height: 11,
+    pins: twoPins('A', 'Kaki 1', 'B', 'Kaki 2', 7.62, 'signal', 'signal', 'Terminal tombol'),
+    props: { pressed: false },
+  },
+  cellpack: {
+    type: 'cellpack', name: 'Baterai praktikum (1,5–9 V)', short: 'Baterai', code: 'DSR-06', category: 'dasar',
+    desc: 'Sumber tegangan searah. Pilih 1–4 baterai AA (1,5 V tiap sel) atau baterai kotak 9 V. Punya hambatan dalam.',
+    size: [40, 24], height: 16,
+    pins: twoPins('P', '+', 'N', '−', 15.24, 'power', 'gnd', 'Kutub positif (+)', 'Kutub negatif (−)'),
+    props: { v: 3 },
+  },
+  capacitor: {
+    type: 'capacitor', name: 'Kapasitor elektrolit', short: 'Kapasitor', code: 'DSR-07', category: 'dasar',
+    desc: 'Menyimpan muatan listrik. Berkutub: kaki + ke tegangan lebih tinggi, kaki − (garis putih) ke yang lebih rendah.',
+    size: [20, 14], height: 22,
+    pins: twoPins('P', '+', 'N', '−', 5.08, 'signal', 'gnd', 'Kaki positif (panjang)', 'Kaki negatif (garis putih)'),
+    props: { uf: 100 },
+  },
+  diode: {
+    type: 'diode', name: 'Dioda 1N4007', short: 'Dioda', code: 'DSR-08', category: 'dasar',
+    desc: 'Hanya mengalirkan arus satu arah: dari anoda ke katoda (sisi bergaris perak). Tegangan maju ±0,7 V.',
+    size: [30, 12], height: 9,
+    pins: twoPins('A', 'A', 'K', 'K', 12.7, 'signal', 'signal', 'Anoda', 'Katoda (sisi bergaris)'),
+    props: {},
+  },
+  ldrbare: {
+    type: 'ldrbare', name: 'LDR (fotoresistor)', short: 'LDR', code: 'DSR-09', category: 'dasar',
+    desc: 'Hambatannya turun saat terkena cahaya (±1 kΩ terang, >100 kΩ gelap). Biasanya dipasang sebagai pembagi tegangan.',
+    size: [20, 12], height: 12,
+    pins: twoPins('A', 'Kaki 1', 'B', 'Kaki 2', 5.08, 'signal', 'signal', 'Terminal LDR — tidak berkutub'),
+    props: {},
+  },
+  multimeter: {
+    type: 'multimeter', name: 'Multimeter digital', short: 'Multimeter', code: 'DSR-10', category: 'dasar',
+    desc: 'Mengukur tegangan (V, dipasang paralel), arus (mA, dipasang seri lewat lubang mA), hambatan (Ω, rangkaian tanpa tegangan), dan uji sambung.',
+    size: [56, 86], height: 18,
+    pins: [
+      { id: 'A', label: 'mA', desc: 'Lubang arus (mA) — pasang SERI. Bersekring 400 mA', x: -14, y: 18, z: 34, dir: UP, kind: 'socket', role: 'signal' },
+      { id: 'COM', label: 'COM', desc: 'Lubang bersama (kabel hitam)', x: 0, y: 18, z: 34, dir: UP, kind: 'socket', role: 'gnd' },
+      { id: 'V', label: 'VΩ', desc: 'Lubang tegangan & hambatan (kabel merah)', x: 14, y: 18, z: 34, dir: UP, kind: 'socket', role: 'signal' },
+    ],
+    props: { mode: 'V' },
+  },
   touchpad: {
     type: 'touchpad', name: 'Pelat sentuh logam (touch pad)', short: 'Pad Sentuh', code: 'IN-06', category: 'masukan',
     desc: 'Pelat tembaga untuk pin sentuh kapasitif ESP32. Jari mengubah kapasitansi sehingga touchRead() turun.',
@@ -653,6 +744,7 @@ export const CATALOG: Record<PartType, PartDef> = {
 };
 
 export const CATEGORY_LABEL: Record<Category, string> = {
+  dasar: 'Komponen dasar',
   keluaran: 'Keluaran',
   masukan: 'Masukan',
   sensor: 'Sensor',
@@ -662,6 +754,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
 };
 
 export const PALETTE: { cat: Category; types: PartType[] }[] = [
+  { cat: 'dasar', types: ['resistor', 'ledbare', 'lamp', 'switch', 'pushbtn', 'cellpack', 'capacitor', 'diode', 'ldrbare', 'multimeter'] },
   { cat: 'keluaran', types: ['led', 'rgb', 'buzzer', 'lcd', 'seg7', 'oled', 'neopixel', 'sr595'] },
   { cat: 'masukan', types: ['button', 'pot', 'keypad', 'joystick', 'rfid', 'touchpad'] },
   { cat: 'sensor', types: ['ultrasonic', 'ldr', 'dht', 'pir', 'ir', 'soil', 'mq2', 'rain', 'hx711'] },

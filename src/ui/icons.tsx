@@ -173,6 +173,78 @@ const ICONS: Record<PartType, React.ReactNode> = {
       <path d="M6 12h2M6 16h2M6 20h2M25 11.5h2M25 16h2M25 20.5h2" strokeWidth="2.2" />
     </>
   ),
+  resistor: (
+    <>
+      <path d="M2 16h6M24 16h6" />
+      <rect x="8" y="12" width="16" height="8" rx="3" />
+      <path d="M12 12v8M15 12v8M20 12v8" opacity=".6" />
+    </>
+  ),
+  ledbare: (
+    <>
+      <path d="M10 14a6 6 0 0 1 12 0v6H10z" />
+      <path d="M9 20h14M13 20v9M19 20v6" />
+      <path d="M24 6l3-3M26 10l4-1" opacity=".6" />
+    </>
+  ),
+  lamp: (
+    <>
+      <circle cx="16" cy="12" r="8" />
+      <path d="M12 12l2 3 2-3 2 3 2-3" opacity=".7" />
+      <path d="M12 20h8v5h-8zM14 25v4M18 25v4" />
+    </>
+  ),
+  switch: (
+    <>
+      <path d="M3 20h7M22 20h7" />
+      <circle cx="10" cy="20" r="1.6" />
+      <circle cx="22" cy="20" r="1.6" />
+      <path d="M11 19l10-7" />
+    </>
+  ),
+  pushbtn: (
+    <>
+      <rect x="9" y="15" width="14" height="9" rx="1.5" />
+      <rect x="12.5" y="10" width="7" height="5" rx="1" />
+      <path d="M4 24h5M23 24h5" />
+    </>
+  ),
+  cellpack: (
+    <>
+      <rect x="4" y="11" width="22" height="10" rx="2" />
+      <path d="M26 14h3v4h-3" />
+      <path d="M9 16h4M11 14v4M19 16h3" opacity=".7" />
+    </>
+  ),
+  capacitor: (
+    <>
+      <path d="M3 16h10M19 16h10" />
+      <path d="M13 8v16" />
+      <path d="M19 8c-2 4-2 12 0 16" />
+    </>
+  ),
+  diode: (
+    <>
+      <path d="M3 16h8M21 16h8" />
+      <path d="M11 9v14l10-7z" />
+      <path d="M21 9v14" />
+    </>
+  ),
+  ldrbare: (
+    <>
+      <circle cx="16" cy="17" r="8" />
+      <path d="M12 15h8M12 18h8M12 21h8" opacity=".6" />
+      <path d="M6 4l4 5M11 2l2 5" />
+    </>
+  ),
+  multimeter: (
+    <>
+      <rect x="7" y="3" width="18" height="26" rx="3" />
+      <rect x="10" y="6" width="12" height="6" rx="1" />
+      <circle cx="16" cy="19" r="4" />
+      <path d="M16 19l2-2" />
+    </>
+  ),
   sr595: (
     <>
       <rect x="9" y="5" width="14" height="22" rx="1.5" />

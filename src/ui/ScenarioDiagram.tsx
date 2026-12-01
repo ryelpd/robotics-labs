@@ -270,6 +270,41 @@ function partGlyph(p: MissionPart) {
           <rect x={-3} y={-6} width={14} height={12} rx={1.5} fill="#38bdf8" stroke="#1d2350" strokeWidth={1} />
         </g>
       );
+    case 'resistor':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#f3efe4" stroke="#1d2350" strokeWidth={1.1} />
+          <rect x={-6} y={-2.5} width={12} height={5} rx={2} fill="#e0c898" stroke="#1d2350" strokeWidth={0.8} />
+        </g>
+      );
+    case 'ledbare':
+    case 'lamp':
+    case 'switch':
+    case 'pushbtn':
+    case 'capacitor':
+    case 'diode':
+    case 'ldrbare':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#f3efe4" stroke="#1d2350" strokeWidth={1.1} />
+          <circle cx={0} cy={0} r={Math.min(w, d) / 3.2} fill={p.type === 'ledbare' ? '#ef4444' : p.type === 'lamp' ? '#fde68a' : p.type === 'capacitor' ? '#1d4ed8' : '#334155'} stroke="#1d2350" strokeWidth={0.8} />
+        </g>
+      );
+    case 'cellpack':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={2} fill="#1f2937" stroke="#1d2350" strokeWidth={1.2} />
+          <rect x={x0 + 4} y={-4} width={w - 8} height={8} rx={2} fill="#2a7d3c" />
+        </g>
+      );
+    case 'multimeter':
+      return (
+        <g>
+          <rect x={x0} y={y0} width={w} height={d} rx={4} fill="#f2c21c" stroke="#1d2350" strokeWidth={1.4} />
+          <rect x={x0 + 5} y={y0 + 6} width={w - 10} height={20} rx={2} fill="#b9c7a8" stroke="#1d2350" strokeWidth={0.8} />
+          <circle cx={0} cy={6} r={10} fill="#24262a" />
+        </g>
+      );
     case 'sr595':
       return (
         <g>

@@ -12,6 +12,7 @@ import { Breadboard } from './parts/Breadboard';
 import { LcdModule, OledModule, Seg7Module } from './parts/Displays';
 import { Battery, L298N, Motor, Servo, Ultrasonic } from './parts/Robot';
 import { Esp32 } from './parts/Esp32';
+import { CapacitorPart, CellPackPart, DiodePart, LampPart, LdrBarePart, LedBarePart, MultimeterPart, PushBtnPart, ResistorPart, SwitchPart } from './parts/Dasar';
 import { Hx711Module, Mq2Module, RainModule, RfidModule, Sr595Module, StepperModule, TouchpadModule } from './parts/Extras';
 import { Uno } from './parts/Uno';
 
@@ -54,6 +55,16 @@ function Model({ part }: { part: PartInst }) {
     case 'stepper': return <StepperModule part={part} />;
     case 'touchpad': return <TouchpadModule part={part} />;
     case 'sr595': return <Sr595Module part={part} />;
+    case 'resistor': return <ResistorPart part={part} />;
+    case 'ledbare': return <LedBarePart part={part} />;
+    case 'lamp': return <LampPart part={part} />;
+    case 'switch': return <SwitchPart part={part} />;
+    case 'pushbtn': return <PushBtnPart part={part} />;
+    case 'cellpack': return <CellPackPart part={part} />;
+    case 'capacitor': return <CapacitorPart part={part} />;
+    case 'diode': return <DiodePart />;
+    case 'ldrbare': return <LdrBarePart />;
+    case 'multimeter': return <MultimeterPart part={part} />;
   }
 }
 
