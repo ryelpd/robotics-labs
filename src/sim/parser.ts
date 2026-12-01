@@ -327,8 +327,10 @@ class Parser {
       if (this.tk.t === 'eof') this.fail("Kurung kurawal '{' tidak ditutup dengan '}'", line);
       body.push(this.parseStmt());
     }
+    // baris '}' penutup: batas cakupan variabel lokal (panel variabel debugger)
+    const end = this.tk.line;
     this.i++;
-    return { k: 'block', body, line };
+    return { k: 'block', body, line, end };
   }
 
   parseDeclStmt(): Node {
@@ -431,8 +433,9 @@ class Parser {
               cases[cases.length - 1].body.push(this.parseStmt());
             }
           }
+          const end = this.tk.line;
           this.i++;
-          return { k: 'switch', e, cases, line };
+          return { k: 'switch', e, cases, line, end };
         }
         case 'break': this.i++; this.semi(); return { k: 'break', line };
         case 'continue': this.i++; this.semi(); return { k: 'continue', line };
