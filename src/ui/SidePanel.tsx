@@ -254,9 +254,11 @@ function CodeTab() {
                   });
                 }}
               />
-              <button className="link" onClick={() => useLab.getState().resetCode()} title="Kembalikan sketsa awal misi ini">
-                <IcRotate size={13} /> Reset
-              </button>
+              {codeMode === 'teks' && (
+                <button className="link" onClick={() => useLab.getState().resetCode()} title="Kembalikan sketsa awal misi ini">
+                  <IcRotate size={13} /> Reset
+                </button>
+              )}
             </>
           )}
         </div>
@@ -528,14 +530,17 @@ export function SidePanel() {
   const hasErr = useLab((s) => !!s.error);
   const hasOut = useLab((s) => s.running && s.log.some((l) => l.kind === 'out'));
   const left = useLab((s) => s.stepsDone.filter((d) => !d).length);
+  const totalSteps = useLab((s) => s.stepsDone.length);
   const min = useLab((s) => s.panelMin);
+  const wide = !min && tab === 'code';
   return (
-    <aside className={`panel ${min ? 'is-min' : ''}`}>
+    <aside className={`panel ${min ? 'is-min' : ''} ${wide ? 'is-wide' : ''}`}>
       {min && (
         <button className="min-pill" onClick={() => useLab.getState().togglePanel()} title="Tampilkan panel kanan" aria-label="Tampilkan panel kanan">
           <span aria-hidden>‹</span>
           <span>{TABS.find((t) => t.id === tab)?.label ?? 'Panel'}</span>
           {left > 0 && <em className="pill">{left}</em>}
+          {totalSteps > 0 && left === 0 && <em className="pill done" aria-label="Semua langkah selesai">✓</em>}
           {hasErr && <em className="dot err" />}
         </button>
       )}
@@ -551,6 +556,7 @@ export function SidePanel() {
             <span className="idx">{String(i + 2).padStart(2, '0')}</span>
             {t.label}
             {t.id === 'steps' && left > 0 && <em className="pill">{left}</em>}
+            {t.id === 'steps' && totalSteps > 0 && left === 0 && <em className="pill done" aria-label="Semua langkah selesai">✓</em>}
             {t.id === 'code' && hasErr && <em className="dot err" />}
             {t.id === 'serial' && hasOut && tab !== 'serial' && <em className="dot live" />}
           </button>

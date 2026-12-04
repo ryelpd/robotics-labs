@@ -180,23 +180,38 @@ code {
 
 .scroll {
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(29, 35, 80, 0.25) transparent;
 }
-.scroll::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(29, 35, 80, 0.28) transparent;
+  }
 }
-.scroll::-webkit-scrollbar-thumb {
-  background: rgba(29, 35, 80, 0.22);
-  border-radius: 8px;
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(29, 35, 80, 0.24);
+  border-radius: 999px;
   border: 2px solid transparent;
-  background-clip: padding-box;
+  background-clip: content-box;
 }
-.scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(29, 35, 80, 0.36);
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(29, 35, 80, 0.45);
   border: 2px solid transparent;
-  background-clip: padding-box;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:active {
+  background: var(--blue);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 /* label selotip kuning ala buku catatan lab */
@@ -666,8 +681,6 @@ input[type='range']::-moz-range-thumb {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(29, 35, 80, 0.22) transparent;
 }
 .rail-group {
   display: flex;
@@ -1612,23 +1625,30 @@ input[type='range']::-moz-range-thumb {
   z-index: 4;
   pointer-events: auto;
   overflow: hidden;
+  transition: width 0.22s ease;
   animation: rise 0.48s 0.08s cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+}
+.panel.is-wide {
+  width: min(620px, 50vw);
 }
 
 .tabs {
   display: flex;
-  gap: 6px;
-  padding: 8px 10px;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
   border-bottom: 2px solid var(--ink);
   background: rgba(245, 238, 221, 0.85);
 }
 .tabs button {
-  flex: 1;
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   height: 36px;
+  padding: 0 9px;
+  white-space: nowrap;
   border-radius: 8px;
   border: 2px solid transparent;
   font-size: 12.5px;
@@ -1655,13 +1675,25 @@ input[type='range']::-moz-range-thumb {
 .tabs button:nth-child(3).on {
   background: #dcfce7;
 }
+.tabs button:nth-child(4).on {
+  background: #e0f2fe;
+}
 .tabs .pill {
-  padding: 2px 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
   border-radius: 999px;
   background: var(--yellow);
   border: 1.5px solid var(--ink);
   color: var(--ink);
   font: 700 10.5px/1 var(--mono);
+  font-style: normal;
+}
+.tabs .pill.done {
+  background: #86efac;
 }
 .tabs .dot {
   width: 8px;
@@ -1953,10 +1985,11 @@ input[type='range']::-moz-range-thumb {
 }
 .strip {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  height: 38px;
-  padding: 0 12px;
+  gap: 6px 8px;
+  min-height: 38px;
+  padding: 6px 12px;
   border-bottom: 2px solid var(--ink);
   background: var(--paper-2);
   flex: none;
@@ -3864,8 +3897,56 @@ input[type='range']::-moz-range-thumb {
 .code-actions {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 6px 8px;
+}
+
+.mode-switch {
+  display: inline-flex;
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--paper);
+}
+.mode-switch button {
+  padding: 3px 8px;
+  font: 700 11px/1.1 var(--mono);
+  color: var(--ink-2);
+  background: transparent;
+  transition: background 0.12s, color 0.12s;
+}
+.mode-switch button + button {
+  border-left: 1.5px solid var(--ink);
+}
+.mode-switch button.on {
+  background: var(--yellow);
+  color: var(--ink);
+}
+
+.blockly-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+}
+.blockly-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  padding: 5px 12px;
+  font: 600 11px/1.2 var(--font);
+  color: var(--ink-soft);
+  background: #fffdf6;
+  border-bottom: 1px solid rgba(29, 35, 80, 0.12);
+}
+.blockly-host {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  position: relative;
 }
 
 .plotter-tab {

@@ -4,7 +4,7 @@ import { autoWire } from '../lab/steps';
 import { challengeById, getActiveMission, useLab } from '../lab/store';
 import { live, sim } from '../sim/sim';
 import {
-  IcChip, IcCube, IcCut, IcFrame, IcList, IcMoon, IcMute, IcPlay, IcRotate, IcSound, IcStop, IcSun, IcTop, IcWand,
+  IcCube, IcCut, IcFrame, IcList, IcMoon, IcMute, IcPlay, IcRotate, IcSound, IcStop, IcSun, IcTop, IcWand,
 } from './icons';
 
 function SimClock() {
@@ -20,10 +20,9 @@ function SimClock() {
     return () => clearInterval(t);
   }, [running]);
   return (
-    <div className={`readout ${running ? 'is-on' : ''}`} title="Waktu simulasi">
+    <div className={`readout ${running ? 'is-on' : ''}`} title={running ? 'Waktu simulasi (berjalan)' : 'Waktu simulasi (siaga)'}>
       <span className="led" />
-      <span className="readout-label">{running ? 'BERJALAN' : 'SIAGA'}</span>
-      <span className="readout-time">T+{running ? txt : '00:00.0'}</span>
+      <span className="readout-time">{running ? txt : '00:00.0'}</span>
     </div>
   );
 }
@@ -71,23 +70,11 @@ export function TopBar() {
     ? { no: ch.no, kicker: `TANTANGAN · ${ch.level.toUpperCase()}`, title: ch.title }
     : { no: m.no, kicker: m.level === 'Bebas' ? 'MODE BEBAS' : `MISI · ${m.level.toUpperCase()}`, title: m.title };
 
-  const brandInner = (
-    <>
-      <span className="brand-mark"><IcChip size={20} /></span>
-      <span className="brand-txt">
-        <b>DEV-<span>IO</span></b>
-        <i>Simulator Arduino &amp; ESP32 3D</i>
-      </span>
-    </>
-  );
-
   return (
     <header className="topbar">
-      {embedActive ? (
-        <div className="brand">{brandInner}</div>
-      ) : (
-        <button className="brand brand-btn" onClick={() => st().goLanding()} title="Kembali ke beranda skenario">
-          {brandInner}
+      {!embedActive && (
+        <button className="btn" onClick={() => st().goLanding()} title="Kembali ke beranda skenario">
+          <span>← Beranda</span>
         </button>
       )}
 
@@ -105,12 +92,12 @@ export function TopBar() {
 
       <div className="tools">
         <button
-          className={`btn btn-run ${running ? 'is-on' : ''}`}
+          className={`btn btn-icon btn-run ${running ? 'is-on' : ''}`}
           onClick={() => sim.toggle()}
-          title={running ? 'Matikan daya (Ctrl+Enter)' : 'Unggah sketsa & nyalakan daya (Ctrl+Enter)'}
+          title={running ? 'Hentikan simulasi (Ctrl+Enter)' : 'Jalankan simulasi (Ctrl+Enter)'}
+          aria-label={running ? 'Hentikan' : 'Jalankan'}
         >
           {running ? <IcStop size={15} /> : <IcPlay size={15} />}
-          <span>{running ? 'Hentikan' : 'Jalankan'}</span>
         </button>
         {running && stale && (
           <button className="btn btn-warn" onClick={() => sim.start()} title="Kode berubah — unggah ulang">
